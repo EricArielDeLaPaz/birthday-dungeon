@@ -12,7 +12,7 @@ import { heroes, recruits } from './data/heroes'
 import { shopItems, applyItem, type ItemId } from './data/items'
 import { stages, type Stage } from './data/stages'
 import {
-  addStatus, calculateDamage, chargeGauge, expireStageBuffs, formationBonus,
+  addStatus, applyRoleHunterDebuff, calculateDamage, chargeGauge, expireStageBuffs, formationBonus,
   getTargetId, isStatusImmune, opposingAttribute, sortBySpeed, tickStatuses, type FloatingText, type Skill, type Unit,
 } from './engine/combat'
 
@@ -43,7 +43,7 @@ type SavedRun = {
   sold?: ItemId[]
   enemiesDefeated?: number
 }
-const SAVE_SCHEMA_VERSION = 4
+const SAVE_SCHEMA_VERSION = 6
 const initialItems: Record<ItemId, number> = {
   'healing-potion': 1, 'cleanse-herb': 0, 'valor-tonic': 0, 'ironbark-draught': 0, 'revive-feather': 0,
 }
@@ -118,10 +118,10 @@ function unitBattlePosition(unit: Unit, units: Unit[], side: 'heroes' | 'enemies
   return { x: slot.x, y: slot.y }
 }
 
-function UnitSprite({ unit, compact = false, combat = false, facing }: { unit: Unit; compact?: boolean; combat?: boolean; facing?: 'left' | 'right' }) {
+function UnitSprite({ unit, compact = false, combat = false, spriteOnly = false, facing }: { unit: Unit; compact?: boolean; combat?: boolean; spriteOnly?: boolean; facing?: 'left' | 'right' }) {
   const assetId = unit.id.replace(/-\d+$/, '')
   const art = assetMap[assetId] ?? { accent: '#C9A45C', glyph: '✦', scale: 1, footOffsetPx: 4 }
-  const illustrationSrc = combat && art.combatIllustrationUrl ? resolveAssetPath(art.combatIllustrationUrl) : undefined
+  const illustrationSrc = combat && !spriteOnly && art.combatIllustrationUrl ? resolveAssetPath(art.combatIllustrationUrl) : undefined
   const pixelSpriteSrc = art.pixelSpriteUrl ? resolveAssetPath(art.pixelSpriteUrl) : undefined
   const sourceKey = illustrationSrc ?? pixelSpriteSrc ?? ''
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
@@ -137,7 +137,7 @@ function UnitSprite({ unit, compact = false, combat = false, facing }: { unit: U
   const accent = art.accent
   const ink = '#171a20'
   return (
-    <span className={`avatar ${compact ? 'avatar-small' : ''} ${combat ? 'combat-avatar' : ''} ${boss ? 'sprite-boss' : ''} ${dragon ? 'sprite-dragon' : ''}`} style={{ '--avatar-accent': accent, '--sprite-scale': art.scale } as React.CSSProperties} aria-hidden="true">
+    <span className={`avatar ${compact ? 'avatar-small' : ''} ${combat ? 'combat-avatar' : ''} ${spriteOnly ? 'showcase-sprite' : ''} ${boss ? 'sprite-boss' : ''} ${dragon ? 'sprite-dragon' : ''}`} style={{ '--avatar-accent': accent, '--sprite-scale': art.scale } as React.CSSProperties} aria-hidden="true">
       {resolvedSrc && <img key={resolvedSrc} className={flipSprite ? 'sprite-flipped' : ''} src={resolvedSrc} alt="" onError={() => setFailedSrc(resolvedSrc)} />}
       {!resolvedSrc && <svg className={`pixel-sprite procedural-sprite ${flipSprite ? 'sprite-flipped' : ''}`} viewBox="0 0 120 150" shapeRendering="crispEdges" aria-hidden="true">
         <ellipse cx="60" cy="142" rx="34" ry="5" fill="#090b0f" opacity=".7" />
@@ -236,6 +236,42 @@ function BattleVfxOverlay({ attribute, intensity, targetMode }: { attribute: Uni
   </span>
 }
 
+function StatusVisualOverlay({ unit }: { unit: Unit }) {
+  const has = (kind: Unit['statuses'][number]['kind']) => unit.statuses.some((status) => status.kind === kind)
+  const freeze = has('Freeze')
+  const burn = has('Burn')
+  const curse = has('Curse')
+  const ward = has('Debuff Immune')
+  if (!freeze && !burn && !curse && !ward) return null
+  return <span className="status-visual-overlay" aria-hidden="true">
+    {curse && <svg className="status-curse-sigil" viewBox="0 0 120 120">
+      <circle cx="60" cy="60" r="48" /><circle cx="60" cy="60" r="38" />
+      <path d="M60 10 69 43 101 28 77 54 110 64 76 70 91 103 63 79 42 110 48 76 14 84 39 61 10 43 45 45Z" />
+      <path d="M60 28v64M28 60h64M38 38l44 44m0-44L38 82" />
+    </svg>}
+    {ward && <svg className="status-ward-ring" viewBox="0 0 120 60">
+      <ellipse cx="60" cy="30" rx="50" ry="20" /><ellipse cx="60" cy="30" rx="40" ry="14" />
+      <path d="m60 3 4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1z" />
+    </svg>}
+    {freeze && <>
+      <svg className="status-freeze-shards" viewBox="0 0 160 190">
+        <path d="m22 112 22-43 8 34 21-46-5 75-19 31-20-18zM138 112l-22-43-8 34-21-46 5 75 19 31 20-18zM80 28l9 23-8 16-8-16z" />
+      </svg>
+      <span className="status-ice-motes">{Array.from({ length: 5 }, (_, index) => <i key={index} />)}</span>
+    </>}
+    {burn && <>
+      <svg className="status-burn-spiral status-burn-back" viewBox="0 0 120 160">
+        <path d="M20 145C78 126 36 109 88 88S40 57 84 18M100 149C42 126 84 109 32 88s48-31 4-70" />
+        <path d="m30 133 8-20 8 20m37-41 8-20 8 20m-54-39 8-20 8 20" />
+      </svg>
+      <svg className="status-burn-spiral status-burn-front" viewBox="0 0 120 160">
+        <path d="M26 150C88 130 34 112 92 88S38 55 88 12M94 150C32 130 86 112 28 88s54-33 4-76" />
+      </svg>
+      <span className="status-fire-embers">{Array.from({ length: 4 }, (_, index) => <i key={index} />)}</span>
+    </>}
+  </span>
+}
+
 function StatusMarks({ unit }: { unit: Unit }) {
   if (!unit.statuses.length) return null
   return <div className="status-marks">{unit.statuses.map((status) => <span key={status.kind} title={`${status.kind}, ${status.turns} turns`}>{status.kind}</span>)}</div>
@@ -315,7 +351,7 @@ function FormationPad({
       {placed.map(({ unit, row, x, y, zIndex }) => {
         const isHero = !isEnemyPad
         const isValidTarget = targetType && (
-          (isHero && (targetType === 'ally' || targetType === 'all-allies')) ||
+          (isHero && (targetType === 'ally' || targetType === 'all-allies' || (targetType === 'self' && unit.id === activeHeroId))) ||
           (isEnemyPad && (targetType === 'enemy' || targetType === 'all-enemies'))
         )
         const asset = assetMap[unit.id.replace(/-\d+$/, '')]
@@ -332,6 +368,7 @@ function FormationPad({
             aria-label={`Inspect ${unit.name}, ${unit.hp} of ${unit.maxHp} health`}
           >
             <span className={`pad-circle-marker circle-${row.toLowerCase()} ${roleMatch ? 'buffed' : ''}`} />
+            <StatusVisualOverlay unit={unit} />
             <span className="sprite-anchor"><UnitSprite unit={unit} compact facing={isEnemyPad ? 'left' : 'right'} /></span>
             <span className="pad-unit-nameplate"><b title={unit.name}>{unit.name}</b><span>{unit.hp}/{unit.maxHp}</span><HealthBar unit={unit} /></span>
             {vfxEvent?.targetIds.includes(unit.id) && <BattleVfxOverlay key={`${vfxEvent.id}-${unit.id}`} attribute={vfxEvent.attribute} intensity={vfxEvent.intensity} targetMode={vfxEvent.targetMode} />}
@@ -431,12 +468,13 @@ function App() {
     if (!attackMode && !modal) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        setSelectedSkill(null)
+        setSelectedEnemyId(null)
         if (modal) {
           if (modal !== 'hostage' && modal !== 'camp') setModal(null)
           return
         }
         setAttackMode(false)
-        setSelectedSkill(null)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -519,7 +557,8 @@ function App() {
     }
     const allAlly = skill.target === 'all-allies'
     const allEnemy = skill.target === 'all-enemies'
-    const targets = allAlly ? party.filter((unit) => unit.hp > 0) :
+    const targets = skill.target === 'self' ? [actor] :
+      allAlly ? party.filter((unit) => unit.hp > 0) :
       allEnemy ? enemies.filter((unit) => unit.hp > 0) :
         (skill.target === 'ally' ? party : enemies).filter((unit) => unit.hp > 0).filter((unit) => !targetId || unit.id === targetId)
     if (!targets.length) return
@@ -581,7 +620,7 @@ function App() {
     const defeatedCount = enemies.filter((unit) => unit.hp > 0).length - updatedEnemies.filter((unit) => unit.hp > 0).length
     const dramatic = skillIndex === 3 && !actor.isMinion
     const aoe = skill.target === 'all-enemies' || skill.target === 'all-allies'
-    const targetSide = skill.target === 'ally' || skill.target === 'all-allies' ? 'heroes' : 'enemies'
+    const targetSide = skill.target === 'ally' || skill.target === 'all-allies' || skill.target === 'self' ? 'heroes' : 'enemies'
     const destination = skill.target === 'all-enemies'
       ? { x: 50, y: 52 }
       : skill.target === 'all-allies'
@@ -608,6 +647,7 @@ function App() {
         target.attributes.includes(opposingAttribute[attribute]) && !target.attributes.includes(attribute),
       ),
     )
+    setSelectedEnemyId(null)
     setMessage(`${weaknessHit
       ? `WEAKNESS! 2× DAMAGE! ${actor.name} used ${skill.name}.`
       : `${actor.name} used ${skill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}`)
@@ -701,6 +741,7 @@ function App() {
     const targetsForAction = enemyTeamHeal
       ? enemyAfter.filter((unit) => unit.hp > 0)
       : enemySkill.target === 'all-enemies' ? targets : targets.filter((unit) => unit.id === targetId)
+    const roleHunterBreath = actingEnemy.id.startsWith('boss-bone-dragon') && enemySkill.name === 'Abyssal Plague Breath'
     const immunityCallouts: string[] = []
 
     targetsForAction.forEach((target) => {
@@ -713,12 +754,19 @@ function App() {
       } else {
         const damage = calculateDamage(actingEnemy, target, enemySkill)
         const effects = enemySkill.effect ? (Array.isArray(enemySkill.effect) ? enemySkill.effect : [enemySkill.effect]) : []
-        const blocked = damage === 0 ? [] : effects.filter((kind) => isStatusImmune(target, kind))
+        const roleHunterResult = damage > 0 && roleHunterBreath ? applyRoleHunterDebuff(target) : null
+        const blocked = damage === 0 || roleHunterBreath ? [] : effects.filter((kind) => isStatusImmune(target, kind))
         if (blocked.length) {
           texts.push(makeFloat(target.id, 'IMMUNE', 'status'))
           immunityCallouts.push(`${target.name} is immune to ${[...new Set(blocked)].join(', ')}!`)
         }
-        const wounded = damage === 0 ? target : applyStatus({ ...target, hp: Math.max(0, target.hp - damage) }, enemySkill.effect)
+        if (roleHunterResult?.immune) {
+          texts.push(makeFloat(target.id, 'IMMUNE', 'status'))
+          immunityCallouts.push(`${target.name} is immune to every plague debuff!`)
+        }
+        const wounded = damage === 0 ? target : roleHunterResult
+          ? { ...roleHunterResult.unit, hp: Math.max(0, target.hp - damage) }
+          : applyStatus({ ...target, hp: Math.max(0, target.hp - damage) }, enemySkill.effect)
         partyAfter = partyAfter.map((unit) => unit.id === target.id ? wounded : unit)
         texts.push(makeFloat(target.id, damage ? `-${damage}` : 'DODGE', damage ? 'damage' : 'status'))
       }
@@ -934,6 +982,7 @@ function App() {
     }
     const updatedTarget = applyItem(target, itemId)
     updateRoster(target.id, () => updatedTarget)
+    if (itemId === 'cleanse-herb') addFloats([makeFloat(target.id, 'Debuff Immune', 'status')])
     if (isRevive) {
       let updatedTeamIds = [...teamIds]
       if (!updatedTeamIds.includes(target.id)) {
@@ -959,6 +1008,8 @@ function App() {
       teamIds.length >= 5
     setMessage(isRevive
       ? `${target.name} was revived${revivedOnBench ? ' on the bench' : ''}!`
+      : itemId === 'cleanse-herb'
+        ? `${target.name} is cleansed and gains Debuff Immune for this stage.`
       : `${itemId.replaceAll('-', ' ')} used on ${target.name}.`)
   }
 
@@ -1040,6 +1091,7 @@ function App() {
     if (!activeHero) return
     if (selectedSkill === index) {
       setSelectedSkill(null)
+      setSelectedEnemyId(null)
       setMessage('Skill unselected. Choose another action.')
       return
     }
@@ -1049,7 +1101,10 @@ function App() {
       return
     }
     setSelectedSkill(index)
-    setMessage(skill.target === 'all-enemies'
+    setSelectedEnemyId(null)
+    setMessage(skill.target === 'self'
+      ? 'Choose your active hero to confirm this move.'
+      : skill.target === 'all-enemies'
       ? 'Choose any highlighted enemy to strike the whole enemy line.'
       : skill.target === 'all-allies'
         ? 'Choose any highlighted ally to affect the whole party.'
@@ -1072,7 +1127,8 @@ function App() {
     }
     const skill = activeHero.skills[selectedSkill]
     const isEnemy = enemies.some((enemy) => enemy.id === unit.id)
-    if ((skill.target === 'enemy' && isEnemy) || (skill.target === 'ally' && !isEnemy) ||
+    if ((skill.target === 'self' && !isEnemy && unit.id === activeHero.id) ||
+      (skill.target === 'enemy' && isEnemy) || (skill.target === 'ally' && !isEnemy) ||
       (skill.target === 'all-enemies' && isEnemy) || (skill.target === 'all-allies' && !isEnemy)) {
       executePlayerSkill(selectedSkill, unit.id)
     }
@@ -1285,7 +1341,7 @@ function App() {
             <div className="battle-divider"><span>VS</span></div>
             <FormationPad side="enemies" units={enemies} activeHeroId={activeHero?.id ?? null} selectedEnemyId={selectedEnemyId} targetType={selectedSkill === null ? null : activeHero?.skills[selectedSkill].target ?? null} actingUnitId={actingUnitId} floating={floating} animatingUnitId={animatingUnitId} vfxEvent={vfxEvent} onSelect={chooseTarget} />
           </div>
-          {attackMode && <div className="combat-illustration"><Avatar unit={activeHero ?? heroes[0]} combat /><span>{activeHero?.name}</span></div>}
+          {attackMode && <div className="combat-illustration"><UnitSprite unit={activeHero ?? heroes[0]} spriteOnly /><span>{activeHero?.name}</span></div>}
           {attackMode && <div className="skill-deck">
             {activeHero?.skills.map((skill, index) => {
               const gauge = skillCost(activeHero, index)

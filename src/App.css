@@ -980,9 +980,115 @@ button:disabled { cursor: not-allowed; }
 .battle-divider span { box-shadow: 4px 4px 0 #090B10; }
 .arena.impact-aoe.impact-ultimate::after { inset: 0; border: 0; background: color-mix(in srgb, var(--impact-color, var(--gold)) 20%, transparent); animation: aoe-flash 580ms ease-out 380ms both; }
 .arena.impact-aoe.impact-targets-heroes::after { left: auto; right: 0; }
-.unit-card .status-marks { flex-wrap: nowrap; overflow: hidden; }
+.unit-card .status-marks { flex-wrap: wrap; overflow: visible; }
 .unit-card .status-marks span { flex: 0 0 auto; white-space: nowrap; }
 .starter-card { width: 100%; }
+
+.combat-illustration {
+  z-index: 5;
+  width: clamp(260px, 25vw, 360px);
+  height: 52vh;
+  min-width: 260px;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: visible;
+  border: 0;
+  background: linear-gradient(90deg, #12151ca8, #12151c38 72%, transparent);
+  clip-path: none;
+}
+.combat-illustration .showcase-sprite {
+  width: calc(108px * var(--sprite-scale, 1) * 1.5);
+  height: calc(112px * var(--sprite-scale, 1) * 1.5);
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.combat-illustration .showcase-sprite > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  image-rendering: pixelated;
+}
+.attack-open .skill-deck {
+  right: 188px;
+  left: clamp(260px, 25vw, 360px);
+  gap: 4px;
+}
+.status-visual-overlay { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.status-curse-sigil,.status-ward-ring,.status-freeze-shards,.status-burn-spiral,.status-ice-motes,.status-fire-embers { position: absolute; left: 50%; pointer-events: none; }
+.status-curse-sigil {
+  z-index: 0;
+  top: 50%;
+  width: calc(120px * var(--sprite-scale, 1));
+  height: calc(120px * var(--sprite-scale, 1));
+  overflow: visible;
+  fill: none;
+  stroke: #8A63B8;
+  stroke-width: 2;
+  opacity: .68;
+  transform: translate(-50%, -50%) scaleY(.42);
+  transform-origin: center;
+  animation: curse-sigil-turn 24s linear infinite;
+}
+.status-curse-sigil path:first-of-type { fill: #311E4B33; stroke: #A77BD0; }
+.status-ward-ring {
+  z-index: 2;
+  top: 50%;
+  width: calc(116px * var(--sprite-scale, 1));
+  height: calc(58px * var(--sprite-scale, 1));
+  fill: none;
+  stroke: #D4AF37;
+  stroke-width: 2;
+  opacity: .86;
+  filter: drop-shadow(0 0 3px #8C7437);
+  transform: translate(-50%, -50%);
+}
+.status-ward-ring path { fill: #D4AF37; stroke: #D4AF37; }
+.status-freeze-shards {
+  z-index: 2;
+  top: calc(50% - 166px * var(--sprite-scale, 1));
+  width: calc(154px * var(--sprite-scale, 1));
+  height: calc(190px * var(--sprite-scale, 1));
+  fill: #B5C9D033;
+  stroke: #D5E0E2;
+  stroke-width: 2;
+  opacity: .76;
+  transform: translateX(-50%);
+}
+.status-ice-motes,.status-fire-embers { z-index: 3; top: 35%; width: 1px; height: 1px; }
+.status-ice-motes i,.status-fire-embers i { position: absolute; display: block; width: 4px; height: 4px; border-radius: 50%; }
+.status-ice-motes i { background: #D8E4E5; box-shadow: 0 0 4px #AFC1C2; animation: ice-mote-drift 4.8s ease-in-out infinite; }
+.status-ice-motes i:nth-child(1) { left: -48px; top: 26px; }
+.status-ice-motes i:nth-child(2) { left: 43px; top: 51px; animation-delay: -.8s; }
+.status-ice-motes i:nth-child(3) { left: -35px; top: 102px; animation-delay: -1.6s; }
+.status-ice-motes i:nth-child(4) { left: 54px; top: 118px; animation-delay: -2.4s; }
+.status-ice-motes i:nth-child(5) { left: 4px; top: 70px; animation-delay: -3.2s; }
+.status-burn-spiral {
+  z-index: 1;
+  top: calc(50% - 154px * var(--sprite-scale, 1));
+  width: calc(120px * var(--sprite-scale, 1));
+  height: calc(160px * var(--sprite-scale, 1));
+  overflow: visible;
+  fill: none;
+  stroke: #B96B3C;
+  stroke-width: 3;
+  opacity: .58;
+  transform: translateX(-50%);
+}
+.status-burn-back { animation: burn-spiral-back 4.2s ease-in-out infinite; }
+.status-burn-front { z-index: 2; stroke: #D28A4D; stroke-width: 2.5; opacity: .75; animation: burn-spiral-front 3.8s ease-in-out infinite; }
+.status-fire-embers { top: 40%; }
+.status-fire-embers i { width: 4px; height: 6px; border-radius: 50% 50% 45% 45%; background: #C77B43; animation: ember-rise 2.8s ease-out infinite; }
+.status-fire-embers i:nth-child(1) { left: -42px; top: 40px; }
+.status-fire-embers i:nth-child(2) { left: 40px; top: 66px; animation-delay: -.7s; }
+.status-fire-embers i:nth-child(3) { left: -28px; top: 90px; animation-delay: -1.4s; }
+.status-fire-embers i:nth-child(4) { left: 25px; top: 110px; animation-delay: -2.1s; }
+.frozen-unit .sprite-anchor { filter: saturate(.25) brightness(1.18) hue-rotate(175deg) contrast(1.12); }
+@keyframes curse-sigil-turn { to { rotate: 360deg; } }
+@keyframes ice-mote-drift { 0%,100% { opacity: .25; transform: translateY(3px); } 50% { opacity: .8; transform: translateY(-8px); } }
+@keyframes burn-spiral-back { 0%,100% { rotate: -8deg; } 50% { rotate: 8deg; } }
+@keyframes burn-spiral-front { 0%,100% { rotate: 9deg; opacity: .48; } 50% { rotate: -9deg; opacity: .82; } }
+@keyframes ember-rise { 0% { opacity: 0; transform: translateY(10px) scale(.7); } 28% { opacity: .8; } 100% { opacity: 0; transform: translateY(-34px) scale(.25); } }
 
 .formation-board { padding: 8px; border: 1px solid #465060; background: #151920; }
 .formation-map-heading { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; color: #E5D09A; font: 700 14px var(--mono); letter-spacing: .06em; text-align: center; }

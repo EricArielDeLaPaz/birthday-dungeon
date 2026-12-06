@@ -8,3 +8,14 @@
 - **No Row Text Labels in Arena:** Do NOT render `"FRONT ROW"` or `"BACK ROW"` text labels on the battlefield pads.
 - **Boss HP:** Bosses have exact max/current HP values: Kryo-Ignis (Stage 5) 1,000; Choir-Warden Monolith (Stage 10) 1,250; Nyx-Aurelia (Stage 15) 1,500; Vaelgor (Stage 16) 2,000. Keep their reduced attack stats unchanged unless specifically requested.
 - **Elemental Status Immunities:** Ice-attribute units are immune to Freeze, Fire-attribute units are immune to Burn, and Light-attribute units are immune to Curse. Apply these centrally through `addStatus` in `src/engine/combat.ts`; blocked skill effects still allow damage and show an `IMMUNE` popup and callout.
+## Final Pass Visual, Status & Boss Rules
+- **Sprite Folder:** Battle sprites live in `src/assets/sprites/` and are loaded through `spriteUrl(...)` in `src/data/assetMap.ts`.
+- **Attack Mode Illustration = 1.5x Uncropped Sprite:** In Attack Mode, render the active hero's exact battle sprite PNG (`pixelSprite`) at `1.5x` scale, completely uncropped (`object-contain`, zero clipping) inside a dedicated showcase area spanning roughly `1/4` of the screen (`w-[25vw] min-w-[260px] max-w-[360px]`).
+- **Role-Hunter Vaelgor Basic (`boss-bone-dragon`):** `Abyssal Plague Breath` evaluates each hit hero individually and inflicts at most **1 debuff** using Role-Hunter priority, skipping any debuff the hero is immune to or already has:
+  - `Assassin` / `Attacker`: `Burn` -> `Freeze` -> `Curse`
+  - `Healer`: `Curse` -> `Freeze` -> `Burn`
+  - `Tank`: `Curse` -> `Freeze` -> `Burn`
+  - `Mage`: `Freeze` -> `Curse` -> `Burn`
+- **Cleanse Herb Stage Immunity:** Using Cleanse Herb removes all active debuffs on the chosen companion and grants **`Debuff Immune`** (full text, never abbreviated) for the remainder of the current stage; clears automatically on stage transition.
+- **Universal Move Deselect:** Clicking any currently selected skill card again (or pressing `Escape`) MUST unselect the skill and clear target highlights across all characters and all skill target types (`enemy`, `all-enemies`, `ally`, `all-allies`, `self`).
+- **On-Field Status Visuals:** Every afflicted unit on the battlefield renders clear, non-neon status visuals directly on their sprite/circle: Freeze = frosted stone/ice statue filter + angled crystal shards, Burn = animated 2-layer fire spiral wrapping around the character, Curse = perspective-flattened rotating purple arcane sigil on the ground beneath their feet, Debuff Immune = subtle antique-gold ward ring around the ground circle.

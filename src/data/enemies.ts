@@ -1,7 +1,7 @@
 import type { Attribute, Role, Skill, Unit } from '../engine/combat'
 
 const conciseDescription = (power: number, type: Skill['type'], target: Skill['target'], effect?: Skill['effect'], selfEffect?: Skill['selfEffect']) => {
-  const targetName = target === 'all-enemies' ? 'all enemies' : target === 'all-allies' ? 'all allies' : target === 'ally' ? 'one ally' : '1 enemy'
+  const targetName = target === 'all-enemies' ? 'all enemies' : target === 'all-allies' ? 'all allies' : target === 'ally' ? 'one ally' : target === 'self' ? 'self' : '1 enemy'
   const description = type === 'heal'
     ? power > 0 ? `Heals ${targetName} by ${power}% of Max HP.` : ''
     : `Deals ${power}% ${type === 'physical' ? 'Phys' : 'Mag'} ATK to ${targetName}.`
@@ -9,7 +9,7 @@ const conciseDescription = (power: number, type: Skill['type'], target: Skill['t
   const effectText = [...new Set(targetEffects)].map((kind) => {
     const turns = kind === 'Freeze' ? 1 : 2
     const grants = ['ATK Up', 'DEF Up', 'Stealth'].includes(kind)
-    const effectTarget = target === 'all-enemies' ? 'all enemies' : target === 'all-allies' ? 'all allies' : target === 'ally' ? '1 ally' : '1 enemy'
+    const effectTarget = target === 'all-enemies' ? 'all enemies' : target === 'all-allies' ? 'all allies' : target === 'ally' ? '1 ally' : target === 'self' ? 'self' : '1 enemy'
     return `${grants ? 'Grants' : 'Inflicts'} ${kind} (${turns}t) ${grants ? 'to' : 'on'} ${effectTarget}.`
   })
   if (selfEffect) effectText.push(`Grants ${selfEffect} for 2 turns.`)
@@ -144,7 +144,7 @@ export const minions: Unit[] = [
 
 export const bosses: Unit[] = [
   enemy('boss-bone-dragon', 'Vaelgor, The Eternal Bone Dragon', 'Attacker', ['Light', 'Shadow', 'Ice', 'Fire', 'Sound', 'Earth'], [8500, 240, 180, 120, 1], 'Ossuary Aegis · permanently reduces incoming damage by 25%; all opposing attributes cancel.', [
-    basic('Abyssal Plague Breath', 'Shadow', 'magic', 'all-enemies', 115, 'Breathes a plague across the active party.', ['Burn', 'Curse', 'Freeze']),
+    { ...basic('Abyssal Plague Breath', 'Shadow', 'magic', 'all-enemies', 115, 'Breathes a plague across the active party.', ['Burn', 'Curse', 'Freeze']), description: 'Deals 115% Mag ATK to all enemies. Inflicts 1 role-prioritized debuff on each target.' },
     placeholder, placeholder,
     ultimate('Sovereign Execution', 'Shadow', 'physical', 'enemy', 400, 'Executes the frontmost active hero, then the backmost row.'),
   ], { isBoss: true, isColossal: true, bossUltimate: true }),

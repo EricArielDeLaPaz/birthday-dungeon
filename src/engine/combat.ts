@@ -1,7 +1,8 @@
 export type Attribute = 'Light' | 'Shadow' | 'Ice' | 'Fire' | 'Sound' | 'Earth'
 export type Role = 'Tank' | 'Assassin' | 'Attacker' | 'Mage' | 'Healer'
-export type StatusKind = 'Burn' | 'Curse' | 'Taunt' | 'Stealth' | 'ATK Up' | 'DEF Up' | 'DEF Down' | 'Freeze'
+export type StatusKind = 'Burn' | 'Curse' | 'Taunt' | 'Stealth' | 'ATK Up' | 'DEF Up' | 'DEF Down' | 'Freeze' | 'Debuff Immune'
 export type StatusEffect = { kind: StatusKind; turns: number }
+export const DEBUFF_STATUS_KINDS: StatusKind[] = ['Burn', 'Curse', 'Freeze', 'Taunt', 'DEF Down']
 export type Skill = {
   name: string
   cost: number
@@ -9,7 +10,7 @@ export type Skill = {
   attribute: Attribute
   additionalAttributes?: Attribute[]
   type: 'physical' | 'magic' | 'heal'
-  target: 'enemy' | 'all-enemies' | 'ally' | 'all-allies'
+  target: 'enemy' | 'all-enemies' | 'ally' | 'all-allies' | 'self'
   effect?: StatusKind | StatusKind[]
   selfEffect?: StatusKind
   gaugeDrain?: number
@@ -99,6 +100,7 @@ export function tickStatuses(unit: Unit): { unit: Unit; damage: number } {
     if (status.kind === 'Burn' || status.kind === 'Curse') {
       damage += Math.max(1, Math.round(unit.maxHp * (status.kind === 'Burn' ? 0.06 : 0.08)))
     }
+    if (status.kind === 'Debuff Immune') return [status]
     return status.turns > 1 ? [{ ...status, turns: status.turns - 1 }] : []
   })
   const hasFreeze = statuses.some((status) => status.kind === 'Freeze')
@@ -107,15 +109,38 @@ export function tickStatuses(unit: Unit): { unit: Unit; damage: number } {
 }
 
 export function addStatus(unit: Unit, kind: StatusKind, turns = 2): Unit {
-  if (isStatusImmune(unit, kind) || (kind === 'Freeze' && (unit.freezeImmuneTurns ?? 0) > 0)) return unit
+  if (isDebuffStatus(kind) && isStatusImmune(unit, kind)) return unit
   return { ...unit, statuses: [...unit.statuses.filter((status) => status.kind !== kind), { kind, turns }] }
+}
+
+export function isDebuffStatus(kind: StatusKind): boolean {
+  return DEBUFF_STATUS_KINDS.includes(kind)
 }
 
 export function isStatusImmune(unit: Unit, kind: StatusKind): boolean {
   const attributes = unit.attributes.map((attribute) => attribute.toLowerCase())
+  if (!isDebuffStatus(kind)) return false
+  if (unit.statuses.some((status) => status.kind === 'Debuff Immune')) return true
+  if (kind === 'Freeze' && (unit.freezeImmuneTurns ?? 0) > 0) return true
   return (kind === 'Freeze' && attributes.includes('ice')) ||
     (kind === 'Burn' && attributes.includes('fire')) ||
     (kind === 'Curse' && attributes.includes('light'))
+}
+
+const ROLE_HUNTER_DEBUFF_PRIORITY: Record<Role, Array<'Burn' | 'Freeze' | 'Curse'>> = {
+  Assassin: ['Burn', 'Freeze', 'Curse'],
+  Attacker: ['Burn', 'Freeze', 'Curse'],
+  Healer: ['Curse', 'Freeze', 'Burn'],
+  Tank: ['Curse', 'Freeze', 'Burn'],
+  Mage: ['Freeze', 'Curse', 'Burn'],
+}
+
+export function applyRoleHunterDebuff(unit: Unit): { unit: Unit; applied?: 'Burn' | 'Freeze' | 'Curse'; immune: boolean } {
+  const priority = ROLE_HUNTER_DEBUFF_PRIORITY[unit.role]
+  const eligible = priority.filter((kind) => !isStatusImmune(unit, kind))
+  const nextStatus = eligible.find((kind) => !unit.statuses.some((status) => status.kind === kind))
+  if (nextStatus) return { unit: addStatus(unit, nextStatus, nextStatus === 'Freeze' ? 1 : 2), applied: nextStatus, immune: false }
+  return { unit, immune: eligible.length === 0 }
 }
 
 export function formationBonus(unit: Unit) {
