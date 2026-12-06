@@ -131,7 +131,8 @@ function UnitSprite({ unit, compact = false, combat = false, spriteOnly = false,
     : pixelSpriteSrc && failedSrc !== pixelSpriteSrc
       ? pixelSpriteSrc
       : undefined
-  const flipSprite = facing === 'left' ? !art.flipX : Boolean(art.flipX)
+  const flipSprite = facing ? (facing === 'left') !== Boolean(art.flipX) : false
+  const flipFallbackSprite = facing === 'left'
   const boss = assetId.startsWith('boss-')
   const dragon = assetId.startsWith('minidragon-')
   const accent = art.accent
@@ -139,7 +140,7 @@ function UnitSprite({ unit, compact = false, combat = false, spriteOnly = false,
   return (
     <span className={`avatar ${compact ? 'avatar-small' : ''} ${combat ? 'combat-avatar' : ''} ${spriteOnly ? 'showcase-sprite' : ''} ${boss ? 'sprite-boss' : ''} ${dragon ? 'sprite-dragon' : ''}`} style={{ '--avatar-accent': accent, '--sprite-scale': art.scale } as React.CSSProperties} aria-hidden="true">
       {resolvedSrc && <img key={resolvedSrc} className={flipSprite ? 'sprite-flipped' : ''} src={resolvedSrc} alt="" onError={() => setFailedSrc(resolvedSrc)} />}
-      {!resolvedSrc && <svg className={`pixel-sprite procedural-sprite ${flipSprite ? 'sprite-flipped' : ''}`} viewBox="0 0 120 150" shapeRendering="crispEdges" aria-hidden="true">
+      {!resolvedSrc && <svg className={`pixel-sprite procedural-sprite ${flipFallbackSprite ? 'sprite-flipped' : ''}`} viewBox="0 0 120 150" shapeRendering="crispEdges" aria-hidden="true">
         <ellipse cx="60" cy="142" rx="34" ry="5" fill="#090b0f" opacity=".7" />
         {assetId === 'boss-bone-dragon' ? <>
           <path d="M56 59 11 15 19 50 5 39 22 75 44 87M64 59l45-44-8 35 14-11-17 36-22 8" fill="#d4c9ac" stroke={ink} strokeWidth="4" />
@@ -1341,7 +1342,7 @@ function App() {
             <div className="battle-divider"><span>VS</span></div>
             <FormationPad side="enemies" units={enemies} activeHeroId={activeHero?.id ?? null} selectedEnemyId={selectedEnemyId} targetType={selectedSkill === null ? null : activeHero?.skills[selectedSkill].target ?? null} actingUnitId={actingUnitId} floating={floating} animatingUnitId={animatingUnitId} vfxEvent={vfxEvent} onSelect={chooseTarget} />
           </div>
-          {attackMode && <div className="combat-illustration"><UnitSprite unit={activeHero ?? heroes[0]} spriteOnly /><span>{activeHero?.name}</span></div>}
+          {attackMode && <div className="combat-illustration"><UnitSprite unit={activeHero ?? heroes[0]} spriteOnly facing="right" /><span>{activeHero?.name}</span></div>}
           {attackMode && <div className="skill-deck">
             {activeHero?.skills.map((skill, index) => {
               const gauge = skillCost(activeHero, index)

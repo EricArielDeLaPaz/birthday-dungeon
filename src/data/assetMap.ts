@@ -3,6 +3,7 @@ export interface UnitAssetConfig {
   combatIllustration?: string
   scale: number
   footOffsetPx: number
+  // The source sprite faces left when true and right when false.
   flipX?: boolean
 }
 
@@ -64,20 +65,20 @@ export const HERO_ASSETS: Record<string, UnitAssetConfig> = {
 }
 
 export const ENEMY_ASSETS: Record<string, UnitAssetConfig> = {
-  'boss-bone-dragon': { pixelSprite: spriteUrl('boss-bone-dragon'), combatIllustration: bossIllustrationUrl('boss-bone-dragon-ult'), scale: 2.5, footOffsetPx: 10 },
-  'boss-choir-monolith': { pixelSprite: spriteUrl('resonance-golem'), scale: 1.85, footOffsetPx: 10 },
-  'boss-eclipse-seraph': { pixelSprite: spriteUrl('eclipse-sovereign'), scale: 1.95, footOffsetPx: 8 },
-  'boss-frostfire': { pixelSprite: spriteUrl('boss-frostfire'), combatIllustration: bossIllustrationUrl('boss-frostfire-ult'), scale: 1.9, footOffsetPx: 10 },
-  'minidragon-fire': { pixelSprite: spriteUrl('minidragon-fire'), scale: 1, footOffsetPx: 4 },
-  'minidragon-ice': { pixelSprite: spriteUrl('minidragon-ice'), scale: 1, footOffsetPx: 4 },
-  'minidragon-earth': { pixelSprite: spriteUrl('minidragon-earth'), scale: 1.04, footOffsetPx: 4 },
-  'minidragon-sound': { pixelSprite: spriteUrl('minidragon-sound'), scale: 1, footOffsetPx: 4 },
-  'minidragon-light': { pixelSprite: spriteUrl('minidragon-light'), scale: 1, footOffsetPx: 4 },
-  'minion-crypt-knight': { pixelSprite: spriteUrl('minion-crypt-knight'), scale: 1.08, footOffsetPx: 5 },
-  'minion-dread-stalker': { pixelSprite: spriteUrl('minion-dread-stalker'), scale: 1, footOffsetPx: 4 },
-  'minion-ash-cultist': { pixelSprite: spriteUrl('minion-ash-cultist'), scale: 1.02, footOffsetPx: 4 },
-  'minion-plague-cantor': { pixelSprite: spriteUrl('minion-plague-cantor'), scale: 1.02, footOffsetPx: 4 },
-  'minion-bone-archer': { pixelSprite: spriteUrl('minion-bone-archer'), scale: 1, footOffsetPx: 4 },
+  'boss-bone-dragon': { pixelSprite: spriteUrl('boss-bone-dragon'), combatIllustration: bossIllustrationUrl('boss-bone-dragon-ult'), scale: 2.5, footOffsetPx: 10, flipX: true },
+  'boss-choir-monolith': { pixelSprite: spriteUrl('resonance-golem'), scale: 1.85, footOffsetPx: 10, flipX: true },
+  'boss-eclipse-seraph': { pixelSprite: spriteUrl('eclipse-sovereign'), scale: 1.95, footOffsetPx: 8, flipX: true },
+  'boss-frostfire': { pixelSprite: spriteUrl('boss-frostfire'), combatIllustration: bossIllustrationUrl('boss-frostfire-ult'), scale: 1.9, footOffsetPx: 10, flipX: true },
+  'minidragon-fire': { pixelSprite: spriteUrl('minidragon-fire'), scale: 1, footOffsetPx: 4, flipX: true },
+  'minidragon-ice': { pixelSprite: spriteUrl('minidragon-ice'), scale: 1, footOffsetPx: 4, flipX: true },
+  'minidragon-earth': { pixelSprite: spriteUrl('minidragon-earth'), scale: 1.04, footOffsetPx: 4, flipX: true },
+  'minidragon-sound': { pixelSprite: spriteUrl('minidragon-sound'), scale: 1, footOffsetPx: 4, flipX: true },
+  'minidragon-light': { pixelSprite: spriteUrl('minidragon-light'), scale: 1, footOffsetPx: 4, flipX: true },
+  'minion-crypt-knight': { pixelSprite: spriteUrl('minion-crypt-knight'), scale: 1.08, footOffsetPx: 5, flipX: true },
+  'minion-dread-stalker': { pixelSprite: spriteUrl('minion-dread-stalker'), scale: 1, footOffsetPx: 4, flipX: true },
+  'minion-ash-cultist': { pixelSprite: spriteUrl('minion-ash-cultist'), scale: 1.02, footOffsetPx: 4, flipX: true },
+  'minion-plague-cantor': { pixelSprite: spriteUrl('minion-plague-cantor'), scale: 1.02, footOffsetPx: 4, flipX: true },
+  'minion-bone-archer': { pixelSprite: spriteUrl('minion-bone-archer'), scale: 1, footOffsetPx: 4, flipX: true },
 }
 
 const backgroundUrl = (fileName: string) => backgroundFiles[`../assets/backgrounds/${fileName}.png`]

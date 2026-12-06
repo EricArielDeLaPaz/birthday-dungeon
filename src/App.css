@@ -519,7 +519,7 @@ button:disabled { cursor: not-allowed; }
   .ultimate-cutin > div span { font-size: 6px; }
 }
 
-.avatar .sprite-flipped { transform: scaleX(-1); }
+.sprite-flipped { transform: scaleX(-1); transform-origin: center; }
 .battle-callout {
   position: absolute;
   z-index: 6;
