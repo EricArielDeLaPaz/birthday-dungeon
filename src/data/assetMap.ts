@@ -66,8 +66,8 @@ export const HERO_ASSETS: Record<string, UnitAssetConfig> = {
 
 export const ENEMY_ASSETS: Record<string, UnitAssetConfig> = {
   'boss-bone-dragon': { pixelSprite: spriteUrl('boss-bone-dragon'), combatIllustration: bossIllustrationUrl('boss-bone-dragon-ult'), scale: 2.5, footOffsetPx: 10, flipX: true },
-  'boss-choir-monolith': { pixelSprite: spriteUrl('resonance-golem'), scale: 1.85, footOffsetPx: 10, flipX: true },
-  'boss-eclipse-seraph': { pixelSprite: spriteUrl('eclipse-sovereign'), scale: 1.95, footOffsetPx: 8, flipX: true },
+  'boss-choir-monolith': { pixelSprite: spriteUrl('resonance-golem'), combatIllustration: bossIllustrationUrl('boss-choir-monolith-ult'), scale: 1.85, footOffsetPx: 10, flipX: true },
+  'boss-eclipse-seraph': { pixelSprite: spriteUrl('eclipse-sovereign'), combatIllustration: bossIllustrationUrl('boss-eclipse-seraph-ult'), scale: 1.95, footOffsetPx: 8, flipX: true },
   'boss-frostfire': { pixelSprite: spriteUrl('boss-frostfire'), combatIllustration: bossIllustrationUrl('boss-frostfire-ult'), scale: 1.9, footOffsetPx: 10, flipX: true },
   'minidragon-fire': { pixelSprite: spriteUrl('minidragon-fire'), scale: 1, footOffsetPx: 4, flipX: true },
   'minidragon-ice': { pixelSprite: spriteUrl('minidragon-ice'), scale: 1, footOffsetPx: 4, flipX: true },

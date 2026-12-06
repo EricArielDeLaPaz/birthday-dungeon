@@ -63,6 +63,10 @@ function randomEnemyGroup(stage: Stage) {
   })
 }
 
+function getUltimateSkill(unit: Unit): Skill {
+  return unit.skills[unit.skills.length - 1]
+}
+
 function makeDefaultParty(starterId: string): { roster: Unit[]; teamIds: string[] } {
   const starter = heroes.find((unit) => unit.id === starterId)
   if (!starter) throw new Error(`Unknown starter hero: ${starterId}`)
@@ -425,7 +429,7 @@ function App() {
   const [teamTab, setTeamTab] = useState<TeamTab>('squad')
   const [sold, setSold] = useState<ItemId[]>(saved?.sold ?? [])
   const [floating, setFloating] = useState<FloatingText[]>([])
-  const [cutIn, setCutIn] = useState<Unit | null>(null)
+  const [cutIn, setCutIn] = useState<{ unit: Unit; skillName: string } | null>(null)
   const [impact, setImpact] = useState<string | null>(null)
   const [vfxEvent, setVfxEvent] = useState<VfxEvent | null>(null)
   const vfxSequence = useRef(0)
@@ -484,7 +488,7 @@ function App() {
 
   useEffect(() => {
     if (!cutIn) return
-    const timer = window.setTimeout(() => setCutIn(null), 700)
+    const timer = window.setTimeout(() => setCutIn(null), 850)
     return () => window.clearTimeout(timer)
   }, [cutIn])
 
@@ -619,7 +623,7 @@ function App() {
     updatedRoster = substitution.roster
     const updatedTeamIds = substitution.teamIds
     const defeatedCount = enemies.filter((unit) => unit.hp > 0).length - updatedEnemies.filter((unit) => unit.hp > 0).length
-    const dramatic = skillIndex === 3 && !actor.isMinion
+    const dramatic = skillIndex === 3
     const aoe = skill.target === 'all-enemies' || skill.target === 'all-allies'
     const targetSide = skill.target === 'ally' || skill.target === 'all-allies' || skill.target === 'self' ? 'heroes' : 'enemies'
     const destination = skill.target === 'all-enemies'
@@ -637,12 +641,12 @@ function App() {
       targetMode: aoe ? 'aoe' : 'single',
       destination,
     }
-    const prelude = dramatic ? 700 : 280
+    const prelude = dramatic ? 850 : 280
     const hitHold = dramatic ? 580 : 420
     const actionDuration = 380 + hitHold + 320 + 380
     setIsResolving(true)
     setActingUnitId(actor.id)
-    if (dramatic) setCutIn(actor)
+    if (dramatic) setCutIn({ unit: actor, skillName: skill.name })
     const weaknessHit = targets.some((target) =>
       [skill.attribute, ...(skill.additionalAttributes ?? [])].some((attribute) =>
         target.attributes.includes(opposingAttribute[attribute]) && !target.attributes.includes(attribute),
@@ -730,7 +734,7 @@ function App() {
     const gauge = [actingEnemy.gauge[0] + 1, actingEnemy.gauge[1], actingEnemy.gauge[2]] as Unit['gauge']
     const useUltimate = gauge[0] >= 4
     const isUmbral = actingEnemy.id.startsWith('boss-eclipse-seraph') && Boolean(actingEnemy.passiveUsed)
-    const enemySkill = useUltimate ? actingEnemy.skills[3] : isUmbral
+    const enemySkill = useUltimate ? getUltimateSkill(actingEnemy) : isUmbral
       ? { ...actingEnemy.skills[0], name: 'Eclipse Brand · Umbral', power: 205, attribute: 'Shadow' as const, type: 'physical' as const, target: 'enemy' as const, description: 'Deals 205% Phys ATK to 1 enemy. Inflicts Burn (2t) on 1 enemy.', effect: 'Burn' as const }
       : actingEnemy.skills[0]
     const finalExecution = actingEnemy.isColossal && useUltimate
@@ -789,7 +793,7 @@ function App() {
     const substitutions = replaceFallenWithBench(partyAfter, currentTeamIds)
     partyAfter = substitutions.roster
     const updatedTeamIds = substitutions.teamIds
-    const dramatic = useUltimate && !actingEnemy.isMinion
+    const dramatic = useUltimate && Boolean(actingEnemy.isBoss)
     const aoe = enemySkill.target === 'all-enemies' || enemySkill.target === 'all-allies'
     const targetSide = enemySkill.target === 'all-allies' ? 'enemies' : 'heroes'
     const destination = enemySkill.target === 'all-enemies'
@@ -807,13 +811,13 @@ function App() {
       targetMode: aoe ? 'aoe' : 'single',
       destination,
     }
-    const prelude = dramatic ? 700 : 280
+    const prelude = dramatic ? 850 : 280
     const hitHold = dramatic ? 580 : 420
     const duration = prelude + 380 + hitHold + 320 + 380
     const defeatedCount = currentEnemies.filter((unit) => unit.hp > 0).length - enemyAfter.filter((unit) => unit.hp > 0).length
     const defeated = partyAfter.every((unit) => unit.hp <= 0) && enemyAfter.some((unit) => unit.hp > 0)
     setActingUnitId(actingEnemy.id)
-    if (dramatic) setCutIn(actingEnemy)
+    if (dramatic) setCutIn({ unit: actingEnemy, skillName: enemySkill.name })
     window.setTimeout(() => {
       setAnimatingUnitId(actingEnemy.id)
       setVfxEvent(enemyVfx)
@@ -846,7 +850,7 @@ function App() {
     }
     setLog(`${useUltimate
       ? `${actingEnemy.name} unleashes ${enemySkill.name}!`
-      : gauge[0] === 3 ? `${actingEnemy.name} charges ${actingEnemy.skills[3].name}!` : `${actingEnemy.name} used ${enemySkill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}`)
+      : gauge[0] === 3 ? `${actingEnemy.name} charges ${getUltimateSkill(actingEnemy).name}!` : `${actingEnemy.name} used ${enemySkill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}`)
     return { duration, roster: partyAfter, teamIds: updatedTeamIds, defeated }
   }
 
@@ -1519,13 +1523,34 @@ function App() {
                   <button className="bench-swap-button" onClick={() => swapInBench(unit)}>{teamIds.length < 5 ? 'SWAP IN' : 'SELECT TO SWAP'}</button>
                 </article>)}</div>
               </aside>
-            </div> : <div className="team-enemies">{enemies.length ? enemies.map((unit) => <article key={unit.id}><Avatar unit={unit} compact /><span><b>{unit.name}</b><small>{unit.role} · {unit.attributes.join(' / ')} · {unit.hp}/{unit.maxHp} HP</small><small>PHY ATK {unit.physAtk} · MAG ATK {unit.magAtk} · DEF {unit.def} · SPD {unit.spd}</small><small>PASSIVE · {unit.ability}</small><small>BASIC · {unit.skills[0].name} — {unit.skills[0].description}</small><small>ULTIMATE · {unit.skills[3].name} — {unit.skills[3].description}</small></span></article>) : <p className="dialog-description">There are no enemies at this camp.</p>}</div>}
+            </div> : <div className="team-enemies">{enemies.length ? enemies.map((unit) => <article key={unit.id}><Avatar unit={unit} compact /><span><b>{unit.name}</b><small>{unit.role} · {unit.attributes.join(' / ')} · {unit.hp}/{unit.maxHp} HP</small><small>PHY ATK {unit.physAtk} · MAG ATK {unit.magAtk} · DEF {unit.def} · SPD {unit.spd}</small><small>PASSIVE · {unit.ability}</small><small>BASIC · {unit.skills[0].name} — {unit.skills[0].description}</small><small>ULTIMATE · {getUltimateSkill(unit).name} — {getUltimateSkill(unit).description}</small></span></article>) : <p className="dialog-description">There are no enemies at this camp.</p>}</div>}
             <div className="team-modal-hint">Close with X, Escape, or outside the panel. Formation changes are saved immediately.</div>
           </>}
         </section>
       </div>}
 
-      {cutIn && <div className={`ultimate-cutin ${cutIn.isBoss ? 'boss-cutin' : ''}`}><div className="cutin-flash" /><UnitSprite unit={cutIn} combat facing={cutIn.isBoss || cutIn.isMinion ? 'left' : 'right'} /><div><span>{cutIn.isBoss ? 'BOSS ULTIMATE' : 'HEROIC ULTIMATE'}</span><h2>{cutIn.name}</h2><b>{cutIn.skills[3].name}</b></div><i>✦</i></div>}
+      {cutIn && (() => {
+        const { unit, skillName } = cutIn
+        const bossAsset = unit.isBoss ? assetMap[unit.id.replace(/-\d+$/, '')] : undefined
+        const illustrationSrc = bossAsset?.combatIllustrationUrl
+          ? resolveAssetPath(bossAsset.combatIllustrationUrl)
+          : undefined
+        return <div className={`ultimate-cutin ${unit.isBoss ? 'boss-cutin' : 'hero-cutin'}`}>
+          <div className="cutin-flash" />
+          {unit.isBoss
+            ? <div className="boss-cutin-art">
+                <UnitSprite unit={unit} facing="left" />
+                {illustrationSrc && <img key={illustrationSrc} src={illustrationSrc} alt="" onError={(event) => event.currentTarget.remove()} />}
+              </div>
+            : <UnitSprite unit={unit} spriteOnly facing="right" />}
+          <div className="cutin-copy">
+            <span>{unit.isBoss ? 'BOSS ULTIMATE' : 'HEROIC ULTIMATE'}</span>
+            <h2>{unit.name}</h2>
+            <b>{skillName}</b>
+          </div>
+          {!unit.isBoss && <i className="cutin-slashes" aria-hidden="true">✦</i>}
+        </div>
+      })()}
     </main>
   )
 }
