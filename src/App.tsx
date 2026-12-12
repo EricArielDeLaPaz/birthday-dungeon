@@ -18,6 +18,7 @@ import {
 
 type Modal = 'shop' | 'team' | 'items' | 'details' | 'hostage' | 'hostage-details' | 'camp' | 'chart' | null
 type TeamTab = 'squad' | 'enemies'
+type TurnPhase = 'ally' | 'enemy'
 type VfxEvent = {
   id: number
   attribute: Unit['attributes'][number]
@@ -39,11 +40,14 @@ type SavedRun = {
   enemies?: Unit[]
   hostagesLeft?: number
   hostageOfferIds?: string[]
-  enemyTurnIndex?: number
+  phase?: TurnPhase
+  phaseActedIds?: string[]
+  roundNumber?: number
+  activeHeroId?: string | null
   sold?: ItemId[]
   enemiesDefeated?: number
 }
-const SAVE_SCHEMA_VERSION = 6
+const SAVE_SCHEMA_VERSION = 8
 const initialItems: Record<ItemId, number> = {
   'healing-potion': 1, 'cleanse-herb': 0, 'valor-tonic': 0, 'ironbark-draught': 0, 'revive-feather': 0,
 }
@@ -279,7 +283,13 @@ function StatusVisualOverlay({ unit }: { unit: Unit }) {
 
 function StatusMarks({ unit }: { unit: Unit }) {
   if (!unit.statuses.length) return null
-  return <div className="status-marks">{unit.statuses.map((status) => <span key={status.kind} title={`${status.kind}, ${status.turns} turns`}>{status.kind}</span>)}</div>
+  return <div className="status-marks">{unit.statuses.map((status) => {
+    const shopStacks = status.source === 'shop' && status.kind === 'ATK Up' ? unit.shopAtkStacks ?? 0
+      : status.source === 'shop' && status.kind === 'DEF Up' ? unit.shopDefStacks ?? 0
+        : 0
+    const label = shopStacks ? `${status.kind} +${shopStacks * 25}% (x${shopStacks})` : status.kind
+    return <span key={`${status.kind}-${status.source ?? 'skill'}`} title={`${label}, ${status.turns} turns`}>{label}</span>
+  })}</div>
 }
 
 function FormationPad({
@@ -414,7 +424,9 @@ function App() {
   const [items, setItems] = useState<Record<ItemId, number>>(saved?.items ?? initialItems)
   const [turns, setTurns] = useState(saved?.turns ?? 0)
   const [enemiesDefeated, setEnemiesDefeated] = useState(saved?.enemiesDefeated ?? 0)
-  const [enemyTurnIndex, setEnemyTurnIndex] = useState(0)
+  const [phase, setPhase] = useState<TurnPhase>('ally')
+  const [phaseActedIds, setPhaseActedIds] = useState<string[]>([])
+  const [roundNumber, setRoundNumber] = useState(1)
   const [activeHeroId, setActiveHeroId] = useState<string | null>(null)
   const [attackMode, setAttackMode] = useState(false)
   const [selectedSkill, setSelectedSkill] = useState<number | null>(null)
@@ -441,7 +453,10 @@ function App() {
 
   const party = teamIds.map((id) => roster.find((unit) => unit.id === id)).filter((unit): unit is Unit => Boolean(unit))
   const livingParty = party.filter((unit) => unit.hp > 0)
-  const turnOrder = sortBySpeed([...livingParty, ...enemies.filter((unit) => unit.hp > 0)])
+  const allyTurnOrder = sortBySpeed(livingParty)
+  const enemyTurnOrder = sortBySpeed(enemies.filter((unit) => unit.hp > 0))
+  const upcomingAllies = allyTurnOrder.filter((unit) => phase !== 'ally' || !phaseActedIds.includes(unit.id))
+  const upcomingEnemies = enemyTurnOrder.filter((unit) => phase !== 'enemy' || !phaseActedIds.includes(unit.id))
   const activeHero = livingParty.find((unit) => unit.id === activeHeroId) ?? livingParty[0]
   const activeStage = stages[Math.min(stageNumber - 1, stages.length - 1)]
   const stage = activeStage
@@ -457,11 +472,11 @@ function App() {
     .filter((unit): unit is Unit => unit !== undefined)
 
   useEffect(() => {
-    if (started && roster.length) {
-      const next = { schemaVersion: SAVE_SCHEMA_VERSION, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, enemyTurnIndex, sold, enemiesDefeated }
+    if (started && roster.length && !isResolving) {
+      const next = { schemaVersion: SAVE_SCHEMA_VERSION, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, phaseActedIds, roundNumber, activeHeroId, sold, enemiesDefeated }
       localStorage.setItem('mythic-dungeon-save', JSON.stringify(next))
     }
-  }, [started, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, enemyTurnIndex, sold, enemiesDefeated])
+  }, [started, isResolving, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, phaseActedIds, roundNumber, activeHeroId, sold, enemiesDefeated])
 
   useEffect(() => {
     if (!floating.length) return
@@ -507,15 +522,18 @@ function App() {
     setGold(60)
     setTurns(0)
     setEnemiesDefeated(0)
-    setEnemyTurnIndex(0)
     setItems(initialItems)
     setEnemies(randomEnemyGroup(stages[0]))
     setSold([])
+    setPhase('ally')
+    setPhaseActedIds([])
+    setRoundNumber(1)
     setHostageOfferIds([])
+    setIsResolving(false)
     setStarted(true)
     setVictory(false)
     setDefeat(false)
-    setActiveHeroId(starterId)
+    setActiveHeroId(firstLivingHero(preparedRoster, initial.teamIds)?.id ?? null)
     setLog(`Your party enters the ${stages[0].areaName}.`)
   }
 
@@ -523,7 +541,7 @@ function App() {
     effect ? (Array.isArray(effect) ? effect : [effect]).reduce((unit, kind) => addStatus(unit, kind, kind === 'Freeze' ? 1 : duration), target) : target
 
   const executePlayerSkill = (skillIndex: number, targetId?: string) => {
-    if (!activeHero || activeHero.hp <= 0) return
+    if (phase !== 'ally' || isResolving || !activeHero || activeHero.hp <= 0) return
     const actor = roster.find((unit) => unit.id === activeHero.id) ?? activeHero
     if (actor.statuses.some((status) => status.kind === 'Freeze')) {
       const thawed = tickStatuses(actor)
@@ -538,21 +556,14 @@ function App() {
       setSelectedSkill(null)
       setAttackMode(false)
       setTurns((value) => value + 1)
+      const actedIds = phaseActedIds.includes(actor.id) ? phaseActedIds : [...phaseActedIds, actor.id]
+      setPhaseActedIds(actedIds)
+      setActingUnitId(actor.id)
       setIsResolving(true)
-      if (substitution.roster.every((unit) => unit.hp <= 0)) {
-        setStarted(false)
-        setDefeat(true)
-        setSaved(null)
-        localStorage.removeItem('mythic-dungeon-save')
-        return
-      }
-      const action = enemyTurn(enemies, substitution.roster, substitution.teamIds)
       window.setTimeout(() => {
-        setIsResolving(false)
-        const queue = sortBySpeed(action.teamIds.map((id) => action.roster.find((unit) => unit.id === id))
-          .filter((unit): unit is Unit => unit !== undefined && unit.hp > 0))
-        setActiveHeroId(queue[0]?.id ?? null)
-      }, action.duration)
+        setActingUnitId(null)
+        completeAllyAction(enemies, substitution.roster, substitution.teamIds, actedIds)
+      }, 660)
       return
     }
     const skill = actor.skills[skillIndex]
@@ -622,6 +633,8 @@ function App() {
     const substitution = replaceFallenWithBench(updatedRoster, teamIds)
     updatedRoster = substitution.roster
     const updatedTeamIds = substitution.teamIds
+    const actedIds = phaseActedIds.includes(actor.id) ? phaseActedIds : [...phaseActedIds, actor.id]
+    setPhaseActedIds(actedIds)
     const defeatedCount = enemies.filter((unit) => unit.hp > 0).length - updatedEnemies.filter((unit) => unit.hp > 0).length
     const dramatic = skillIndex === 3
     const aoe = skill.target === 'all-enemies' || skill.target === 'all-allies'
@@ -696,22 +709,13 @@ function App() {
       return
     }
     window.setTimeout(() => {
-      const enemyAction = enemyTurn(updatedEnemies, updatedRoster, updatedTeamIds)
-      window.setTimeout(() => {
-        setIsResolving(false)
-        const queue = sortBySpeed(enemyAction.teamIds.map((id) => enemyAction.roster.find((unit) => unit.id === id))
-          .filter((unit): unit is Unit => unit !== undefined && unit.hp > 0))
-        const currentIndex = queue.findIndex((unit) => unit.id === actor.id)
-        setActiveHeroId(queue[(currentIndex + 1) % Math.max(queue.length, 1)]?.id ?? queue[0]?.id ?? null)
-      }, enemyAction.duration)
+      completeAllyAction(updatedEnemies, updatedRoster, updatedTeamIds, actedIds)
     }, prelude + actionDuration)
   }
 
-  const enemyTurn = (currentEnemies: Unit[], currentRoster: Unit[], currentTeamIds = teamIds) => {
-    const aliveEnemies = currentEnemies.filter((unit) => unit.hp > 0)
-    if (!aliveEnemies.length) return { duration: 0, roster: currentRoster, teamIds: currentTeamIds, defeated: false }
-    const actingEnemy = sortBySpeed(aliveEnemies)[enemyTurnIndex % aliveEnemies.length]
-    setEnemyTurnIndex((current) => current + 1)
+  const enemyTurn = (currentEnemies: Unit[], currentRoster: Unit[], currentTeamIds: string[], actingEnemyId: string) => {
+    const actingEnemy = currentEnemies.find((unit) => unit.id === actingEnemyId && unit.hp > 0)
+    if (!actingEnemy) return { duration: 0, roster: currentRoster, teamIds: currentTeamIds, enemies: currentEnemies }
     let partyAfter = [...currentRoster]
     let enemyAfter = [...currentEnemies]
     const texts: FloatingText[] = []
@@ -723,13 +727,12 @@ function App() {
       setEnemies(enemyAfter)
       setLog(`${actingEnemy.name} is frozen solid! Its turn is skipped.`)
       const duration = 660
-      if (enemyAfter.every((unit) => unit.hp <= 0)) window.setTimeout(() => finishBattle(enemyAfter, partyAfter), duration)
-      return { duration, roster: partyAfter, teamIds: currentTeamIds, defeated: false }
+      return { duration, roster: partyAfter, teamIds: currentTeamIds, enemies: enemyAfter }
     }
 
     const targets = currentTeamIds.map((id) => partyAfter.find((unit) => unit.id === id))
       .filter((unit): unit is Unit => unit !== undefined && unit.hp > 0)
-    if (!targets.length) return { duration: 0, roster: partyAfter, teamIds: currentTeamIds, defeated: false }
+    if (!targets.length) return { duration: 0, roster: partyAfter, teamIds: currentTeamIds, enemies: enemyAfter }
 
     const gauge = [actingEnemy.gauge[0] + 1, actingEnemy.gauge[1], actingEnemy.gauge[2]] as Unit['gauge']
     const useUltimate = gauge[0] >= 4
@@ -815,7 +818,6 @@ function App() {
     const hitHold = dramatic ? 580 : 420
     const duration = prelude + 380 + hitHold + 320 + 380
     const defeatedCount = currentEnemies.filter((unit) => unit.hp > 0).length - enemyAfter.filter((unit) => unit.hp > 0).length
-    const defeated = partyAfter.every((unit) => unit.hp <= 0) && enemyAfter.some((unit) => unit.hp > 0)
     setActingUnitId(actingEnemy.id)
     if (dramatic) setCutIn({ unit: actingEnemy, skillName: enemySkill.name })
     window.setTimeout(() => {
@@ -839,19 +841,88 @@ function App() {
       setAnimatingUnitId(null)
       setActingUnitId(null)
     }, duration)
-    if (enemyAfter.every((unit) => unit.hp <= 0)) window.setTimeout(() => finishBattle(enemyAfter, partyAfter), duration)
-    if (defeated) {
-      window.setTimeout(() => {
-        setStarted(false)
-        setDefeat(true)
-        setSaved(null)
-        localStorage.removeItem('mythic-dungeon-save')
-      }, duration)
-    }
     setLog(`${useUltimate
       ? `${actingEnemy.name} unleashes ${enemySkill.name}!`
       : gauge[0] === 3 ? `${actingEnemy.name} charges ${getUltimateSkill(actingEnemy).name}!` : `${actingEnemy.name} used ${enemySkill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}`)
-    return { duration, roster: partyAfter, teamIds: updatedTeamIds, defeated }
+    return { duration, roster: partyAfter, teamIds: updatedTeamIds, enemies: enemyAfter }
+  }
+
+  function finishDefeat() {
+    setStarted(false)
+    setDefeat(true)
+    setSaved(null)
+    localStorage.removeItem('mythic-dungeon-save')
+  }
+
+  function completeAllyAction(currentEnemies: Unit[], currentRoster: Unit[], currentTeamIds: string[], actedIds: string[]) {
+    const livingEnemies = currentEnemies.filter((unit) => unit.hp > 0)
+    const livingAllies = currentTeamIds
+      .map((id) => currentRoster.find((unit) => unit.id === id))
+      .filter((unit): unit is Unit => unit !== undefined && unit.hp > 0)
+    if (!livingEnemies.length) {
+      finishBattle(currentEnemies, currentRoster)
+      return
+    }
+    if (!livingAllies.length) {
+      finishDefeat()
+      return
+    }
+    const nextAlly = sortBySpeed(livingAllies).find((unit) => !actedIds.includes(unit.id))
+    if (nextAlly) {
+      setPhase('ally')
+      setPhaseActedIds(actedIds)
+      setActiveHeroId(nextAlly.id)
+      setIsResolving(false)
+      return
+    }
+    setPhase('enemy')
+    setPhaseActedIds([])
+    setIsResolving(true)
+    runEnemyPhase(currentEnemies, currentRoster, currentTeamIds, [])
+  }
+
+  function runEnemyPhase(currentEnemies: Unit[], currentRoster: Unit[], currentTeamIds: string[], actedIds: string[]) {
+    const livingEnemies = currentEnemies.filter((unit) => unit.hp > 0)
+    const livingAllies = currentTeamIds
+      .map((id) => currentRoster.find((unit) => unit.id === id))
+      .filter((unit): unit is Unit => unit !== undefined && unit.hp > 0)
+    if (!livingEnemies.length) {
+      finishBattle(currentEnemies, currentRoster)
+      return
+    }
+    if (!livingAllies.length) {
+      finishDefeat()
+      return
+    }
+    const actingEnemy = sortBySpeed(livingEnemies).find((unit) => !actedIds.includes(unit.id))
+    if (!actingEnemy) {
+      const nextAlly = sortBySpeed(livingAllies)[0]
+      setRoundNumber((current) => current + 1)
+      setPhase('ally')
+      setPhaseActedIds([])
+      setActiveHeroId(nextAlly?.id ?? null)
+      setIsResolving(false)
+      return
+    }
+    const nextActedIds = [...actedIds, actingEnemy.id]
+    setPhase('enemy')
+    setPhaseActedIds(nextActedIds)
+    const action = enemyTurn(currentEnemies, currentRoster, currentTeamIds, actingEnemy.id)
+    window.setTimeout(() => {
+      const enemiesAfter = action.enemies
+      const alliesAfter = action.teamIds
+        .map((id) => action.roster.find((unit) => unit.id === id))
+        .filter((unit): unit is Unit => unit !== undefined && unit.hp > 0)
+      if (!enemiesAfter.some((unit) => unit.hp > 0)) {
+        finishBattle(enemiesAfter, action.roster)
+        return
+      }
+      if (!alliesAfter.length) {
+        finishDefeat()
+        return
+      }
+      runEnemyPhase(enemiesAfter, action.roster, action.teamIds, nextActedIds)
+    }, action.duration)
   }
 
   const finishBattle = (defeated = enemies, endingRoster = roster) => {
@@ -897,7 +968,9 @@ function App() {
     setRoster(nextRoster)
     setEnemies(nextStage.kind === 'camp' ? [] : randomEnemyGroup(nextStage))
     setHostageOfferIds([])
-    setEnemyTurnIndex(0)
+    setPhase('ally')
+    setPhaseActedIds([])
+    setRoundNumber(1)
     setSold([])
     setActiveHeroId(firstLivingHero(nextRoster, teamIds)?.id ?? null)
     if (nextStage.kind === 'camp') setModal('camp')
@@ -956,22 +1029,74 @@ function App() {
   }
 
   const buyItem = (itemId: ItemId) => {
-    const item = shopItems.find((entry) => entry.id === itemId)!
-    if (gold < item.cost || sold.includes(itemId)) return
+    const item = shopItems.find((entry) => entry.id === itemId)
+    if (!item) throw new Error(`Unknown shop item: ${itemId}`)
+    const limitedStock = itemId === 'cleanse-herb' || itemId === 'revive-feather'
+    if (gold < item.cost || (limitedStock && sold.includes(itemId))) return
+    if (itemId === 'healing-potion' &&
+      (!livingParty.length || livingParty.every((unit) => unit.hp >= unit.maxHp))) return
+
     setGold((current) => current - item.cost)
+    if (itemId === 'healing-potion') {
+      const livingIds = new Set(livingParty.map((unit) => unit.id))
+      const updatedRoster = roster.map((unit) => livingIds.has(unit.id) ? applyItem(unit, itemId) : unit)
+      setRoster(updatedRoster)
+      addFloats(livingParty.map((unit) => makeFloat(unit.id, `+${(updatedRoster.find((entry) => entry.id === unit.id)?.hp ?? unit.hp) - unit.hp}`, 'heal')))
+      setMessage('Party Healing Potion restored 30% of Max HP to every living ally.')
+      return
+    }
+    if (itemId === 'valor-tonic' || itemId === 'ironbark-draught') {
+      const activeIds = new Set(teamIds)
+      const updatedRoster = roster.map((unit) => activeIds.has(unit.id) ? applyItem(unit, itemId) : unit)
+      setRoster(updatedRoster)
+      const stacks = Math.max(...teamIds.map((id) =>
+        updatedRoster.find((unit) => unit.id === id)?.[itemId === 'valor-tonic' ? 'shopAtkStacks' : 'shopDefStacks'] ?? 0,
+      ), 0)
+      setMessage(`${item.name} applied to the team: +${stacks * 25}% ${itemId === 'valor-tonic' ? 'ATK' : 'DEF'} (x${stacks}).`)
+      return
+    }
     setItems((current) => ({ ...current, [itemId]: current[itemId] + 1 }))
-    setSold((current) => [...current, itemId])
+    if (limitedStock) setSold((current) => [...current, itemId])
   }
 
   const handleInventoryItem = (itemId: ItemId, selectedTargetId?: string) => {
     const isRevive = itemId === 'revive-feather'
-    const usable = isRevive ? roster.find((unit) => unit.hp <= 0) : party.find((unit) => unit.hp > 0)
     if (items[itemId] <= 0) return
+    if (itemId === 'healing-potion') {
+      const livingIds = new Set(livingParty.map((unit) => unit.id))
+      if (!livingIds.size) {
+        setMessage('No living party member can use this item.')
+        return
+      }
+      const updatedRoster = roster.map((unit) => livingIds.has(unit.id) ? applyItem(unit, itemId) : unit)
+      setRoster(updatedRoster)
+      addFloats(livingParty.map((unit) => makeFloat(unit.id, `+${(updatedRoster.find((entry) => entry.id === unit.id)?.hp ?? unit.hp) - unit.hp}`, 'heal')))
+      setItems((current) => ({ ...current, [itemId]: current[itemId] - 1 }))
+      setSelectedUnitForItem(null)
+      setPendingItem(null)
+      setMessage('Party Healing Potion restored 30% of Max HP to every living ally.')
+      return
+    }
+    if (itemId === 'valor-tonic' || itemId === 'ironbark-draught') {
+      const activeIds = new Set(teamIds)
+      const updatedRoster = roster.map((unit) => activeIds.has(unit.id) ? applyItem(unit, itemId) : unit)
+      setRoster(updatedRoster)
+      setItems((current) => ({ ...current, [itemId]: current[itemId] - 1 }))
+      setSelectedUnitForItem(null)
+      setPendingItem(null)
+      const property = itemId === 'valor-tonic' ? 'shopAtkStacks' : 'shopDefStacks'
+      const stacks = Math.max(...teamIds.map((id) =>
+        updatedRoster.find((unit) => unit.id === id)?.[property] ?? 0,
+      ), 0)
+      setMessage(`${itemId === 'valor-tonic' ? 'Valor Tonic' : 'Ironbark Draught'} applied to all allies: +${stacks * 25}% (x${stacks}).`)
+      return
+    }
+    const usable = isRevive ? roster.find((unit) => unit.hp <= 0) : party.find((unit) => unit.hp > 0)
     if (!usable) {
       setMessage(isRevive ? 'No fallen teammates.' : 'No living party member can use this item.')
       return
     }
-    if (!selectedTargetId && (isRevive || itemId === 'healing-potion' || itemId === 'cleanse-herb' || itemId === 'valor-tonic' || itemId === 'ironbark-draught') &&
+    if (!selectedTargetId && (isRevive || itemId === 'cleanse-herb') &&
       (!selectedUnitForItem || selectedUnitForItem === 'choose')) {
       setSelectedUnitForItem('choose')
       setPendingItem(itemId)
@@ -1011,11 +1136,8 @@ function App() {
     const revivedOnBench = isRevive && !teamIds.includes(target.id) &&
       teamIds.every((id) => (roster.find((unit) => unit.id === id)?.hp ?? 0) > 0) &&
       teamIds.length >= 5
-    setMessage(isRevive
-      ? `${target.name} was revived${revivedOnBench ? ' on the bench' : ''}!`
-      : itemId === 'cleanse-herb'
-        ? `${target.name} is cleansed and gains Debuff Immune for this stage.`
-      : `${itemId.replaceAll('-', ' ')} used on ${target.name}.`)
+    if (isRevive) setMessage(`${target.name} was revived${revivedOnBench ? ' on the bench' : ''}!`)
+    else setMessage(`${target.name} is cleansed and gains Debuff Immune for this stage.`)
   }
 
   const chooseTeamMember = (unit: Unit) => {
@@ -1152,9 +1274,19 @@ function App() {
     setEnemiesDefeated(saved.enemiesDefeated ?? 0)
     setDefeat(false)
     setHostagesLeft(saved.hostagesLeft ?? 0)
-    setEnemyTurnIndex(saved.enemyTurnIndex ?? 0)
+    const savedPhase = saved.phase ?? 'ally'
+    const savedActedIds = saved.phaseActedIds ?? []
+    setPhase(savedPhase)
+    setPhaseActedIds(savedActedIds)
+    setRoundNumber(saved.roundNumber ?? 1)
     setSold(saved.sold ?? [])
-    setActiveHeroId(firstLivingHero(saved.roster, saved.teamIds)?.id ?? null)
+    const resumeHero = savedPhase === 'ally'
+      ? saved.roster.filter((unit) => saved.teamIds.includes(unit.id) && unit.hp > 0 && !savedActedIds.includes(unit.id))
+        .find((unit) => unit.id === saved.activeHeroId) ??
+        sortBySpeed(saved.roster.filter((unit) => saved.teamIds.includes(unit.id) && unit.hp > 0 && !savedActedIds.includes(unit.id)))[0] ??
+        firstLivingHero(saved.roster, saved.teamIds)
+      : null
+    setActiveHeroId(resumeHero?.id ?? null)
     const resumeStage = stages[saved.stageNumber - 1]
     setHostageOfferIds(saved.hostageOfferIds ?? recruits.filter((unit) => !saved.roster.some((hero) => hero.id === unit.id))
       .slice(0, resumeStage?.hostages ?? 0).map((unit) => unit.id))
@@ -1164,7 +1296,13 @@ function App() {
     } else if (resumeStage?.kind === 'camp') {
       setEnemies([])
       setModal('camp')
-    } else if (resumeStage) setEnemies(saved.enemies?.length ? saved.enemies : randomEnemyGroup(resumeStage))
+    } else if (resumeStage) {
+      const resumedEnemies = saved.enemies?.length ? saved.enemies : randomEnemyGroup(resumeStage)
+      setEnemies(resumedEnemies)
+      if (savedPhase === 'enemy') {
+        window.setTimeout(() => runEnemyPhase(resumedEnemies, saved.roster, saved.teamIds, savedActedIds), 0)
+      }
+    }
   }
 
   const restartRun = () => {
@@ -1313,6 +1451,18 @@ function App() {
             <span className="attribute-wheel-mini"><i className="attr-sound">♫</i><b>↔</b><i className="attr-earth">E</i></span>
           </button>
         </div>
+        <div className="turn-order-bar" aria-label={`Round ${roundNumber}, ${phase === 'ally' ? 'Ally' : 'Enemy'} Phase turn order`}>
+          <b className={`turn-phase-label ally ${phase === 'ally' ? 'current' : ''}`}>ALLY</b>
+          <div className="turn-order-side">{(phase === 'ally' ? upcomingAllies : []).map((unit) =>
+            <span className="turn-order-chip" key={unit.id} title={unit.name}>{unit.name}</span>,
+          )}</div>
+          <span className="turn-phase-transition">›</span>
+          <b className={`turn-phase-label enemy ${phase === 'enemy' ? 'current' : ''}`}>ENEMY</b>
+          <div className="turn-order-side">{upcomingEnemies.map((unit) =>
+            <span className="turn-order-chip enemy" key={unit.id} title={unit.name}>{unit.name}</span>,
+          )}</div>
+          <span className="turn-round">ROUND {roundNumber}</span>
+        </div>
       </header>
 
       <div className="battle-layout">
@@ -1320,17 +1470,18 @@ function App() {
           <div className="sidebar-heading"><span>YOUR COMPANY</span><b>{party.length}/5</b></div>
           <div className="unit-list">
             {sortBySpeed(party).map((unit) => {
-              const order = turnOrder.findIndex((candidate) => candidate.id === unit.id) + 1
+              const order = allyTurnOrder.findIndex((candidate) => candidate.id === unit.id) + 1
+              const hasActed = phase === 'ally' && phaseActedIds.includes(unit.id)
               const bonus = formationBonus(unit)
               return <button key={unit.id} className={`unit-card hero-unit ${activeHero?.id === unit.id ? 'active' : ''} ${actingUnitId === unit.id ? 'turn-acting' : ''} ${unit.hp <= 0 ? 'fallen' : ''}`} onClick={() => { setSelectedDetailsId(unit.id); setModal('details') }}>
-                <div className="unit-card-top"><span className="turn-badge">{order ? `${order}${order === 1 ? 'st' : order === 2 ? 'nd' : order === 3 ? 'rd' : 'th'}` : '—'}</span><Avatar unit={unit} compact /><div className="unit-name-wrap"><b>{unit.name}</b><span>{unit.role} · {unit.row ?? 'Back'}</span></div><span className="unit-hp-value">{unit.hp}/{unit.maxHp}</span></div>
+                <div className="unit-card-top"><span className="turn-badge">{hasActed ? '✓' : order ? `${order}${order === 1 ? 'st' : order === 2 ? 'nd' : order === 3 ? 'rd' : 'th'}` : '—'}</span><Avatar unit={unit} compact /><div className="unit-name-wrap"><b>{unit.name}</b><span>{unit.role} · {unit.row ?? 'Back'}</span></div><span className="unit-hp-value">{unit.hp}/{unit.maxHp}</span></div>
                 <div className="unit-attributes"><AttributeBadge attributes={unit.attributes} /><span>PHY {unit.physAtk} · MAG {unit.magAtk} · SPD {unit.spd}{bonus.phys || bonus.mag ? ' · ROW ATK' : bonus.def ? ' · ROW DEF' : bonus.heal ? ' · ROW HEAL' : ''}</span></div>
                 <HealthBar unit={unit} /><StatusMarks unit={unit} />
               </button>
             })}
           </div>
           <button className="sidebar-link" onClick={openTeamModal}><UsersRound size={14} /> Edit formation <ChevronRight size={13} /></button>
-          <div className="turn-status" role="status"><span>TURN STATUS</span><b>{isResolving ? 'Enemy action resolving' : activeHero ? `${activeHero.name} · Your turn` : 'No active hero'}</b></div>
+          <div className={`turn-status ${phase}-phase`} role="status"><span>ROUND {roundNumber} · {phase === 'ally' ? 'ALLY PHASE' : 'ENEMY PHASE'}</span><b>{isResolving ? `${phase === 'ally' ? 'Ally' : 'Enemy'} action resolving` : phase === 'ally' ? `${activeHero?.name ?? 'No active ally'} · Your turn` : 'Enemy actions pending'}</b></div>
         </aside>
 
         <section className={`arena ${attackMode ? 'attack-open' : ''} ${impact ? 'impact' : ''} ${vfxEvent?.targetMode === 'aoe' ? 'impact-aoe' : vfxEvent ? 'impact-single' : ''} ${vfxEvent?.targetSide === 'heroes' ? 'impact-targets-heroes' : ''} ${vfxEvent?.intensity ? `impact-${vfxEvent.intensity}` : ''}`} data-impact={impact ?? undefined} data-area={stage.areaId} onClick={(event) => {
@@ -1374,9 +1525,10 @@ function App() {
           <div className="sidebar-heading"><span>ENEMY PARTY</span><b>{enemies.filter((unit) => unit.hp > 0).length}</b></div>
           <div className="unit-list">
             {sortBySpeed(enemies).map((unit) => {
-              const order = turnOrder.findIndex((candidate) => candidate.id === unit.id) + 1
+              const order = enemyTurnOrder.findIndex((candidate) => candidate.id === unit.id) + 1
+              const hasActed = phase === 'enemy' && phaseActedIds.includes(unit.id)
               return <button key={unit.id} className={`unit-card enemy-unit ${actingUnitId === unit.id ? 'turn-acting' : ''} ${unit.hp <= 0 ? 'fallen' : ''}`} onClick={() => { setSelectedEnemyId(unit.id); setSelectedDetailsId(unit.id); setModal('details') }}>
-                <div className="unit-card-top"><span className="turn-badge">{order ? `${order}${order === 1 ? 'st' : order === 2 ? 'nd' : order === 3 ? 'rd' : 'th'}` : '—'}</span><Avatar unit={unit} compact /><div className="unit-name-wrap"><b>{unit.name}</b><span>{unit.isBoss ? 'DUNGEON BOSS' : unit.role}</span></div><span className="unit-hp-value">{unit.hp}/{unit.maxHp}</span></div>
+                <div className="unit-card-top"><span className="turn-badge">{hasActed ? '✓' : order ? `${order}${order === 1 ? 'st' : order === 2 ? 'nd' : order === 3 ? 'rd' : 'th'}` : '—'}</span><Avatar unit={unit} compact /><div className="unit-name-wrap"><b>{unit.name}</b><span>{unit.isBoss ? 'DUNGEON BOSS' : unit.role}</span></div><span className="unit-hp-value">{unit.hp}/{unit.maxHp}</span></div>
                 <div className="unit-attributes"><AttributeBadge attributes={unit.attributes} /><span>PHY {unit.physAtk} · MAG {unit.magAtk} · SPD {unit.spd}</span></div>
                 <HealthBar unit={unit} /><StatusMarks unit={unit} />
               </button>
@@ -1437,7 +1589,36 @@ function App() {
           </>}
           {modal === 'camp' && <><div className="campfire-scene"><DungeonBackdrop key="campfire-rest" areaId="campfire-rest" /><span>♨</span></div><div className="dialog-kicker">A MOMENT OF RESPITE · STAGE {stage.number}</div><h2>{stage.title}</h2><p className="dialog-description">The road is quiet. Choose how your party spends this pause.</p><div className="camp-choices"><button onClick={() => chooseCamp('rest')}><Heart size={19} /><b>Rest at Campfire</b><span>Heal the whole party by 50% and revive fallen heroes.</span></button><button onClick={() => chooseCamp('scavenge')}><Coins size={19} /><b>Claim Hidden Cache</b><span>Find 100 gold for your journey.</span></button></div></>}
           {modal === 'hostage' && <><div className="dialog-icon"><Sparkles size={24} /></div><div className="dialog-kicker">A CAGE UNLOCKED</div><h2>A new companion awaits.</h2><p className="dialog-description">Freed companion {activeStage.hostages - hostagesLeft + 1} of {activeStage.hostages}. Choose a place in your roster or accept 60 gold.</p>{(() => { const offerIndex = activeStage.hostages - hostagesLeft; const rescued = recruits.find((unit) => unit.id === hostageOfferIds[offerIndex]) ?? recruits.find((unit) => !roster.some((hero) => hero.id === unit.id)); return rescued ? <div className="hostage-recruit"><Avatar unit={rescued} /><div><b>{rescued.name}</b><span>{rescued.role} · {rescued.attributes.join(' / ')}</span><small>Passive: {rescued.ability}</small><small>{rescued.skills.map((skill) => skill.name).join(' · ')}</small></div></div> : <div className="hostage-recruit"><Avatar unit={heroes[0]} /><div><b>Your roster is complete</b><span>Accept gold to continue the descent.</span></div></div> })()}<div className="dialog-actions"><button className="gold-button" onClick={() => chooseHostage(true)}><Plus size={15} /> Recruit to Roster</button><button className="outline-button" onClick={() => chooseHostage(false)}><Coins size={15} /> Accept 60 Gold</button></div></>}
-          {modal === 'shop' && <><div className="dialog-kicker">THE WAYFARER’S STALL · STAGE {stageNumber}</div><h2>Useful things, fair prices.</h2><p className="dialog-description">Stock refreshes at every stage. Supplies last until used.</p><div className="shop-list">{shopItems.map((item) => <div className="shop-row" key={item.id}><span className="shop-item-icon"><Sparkles size={16} /></span><div><b>{item.name}</b><small>{item.description}</small></div><button disabled={gold < item.cost || sold.includes(item.id)} onClick={() => buyItem(item.id)}>{sold.includes(item.id) ? 'SOLD' : <><Coins size={13} /> {item.cost}</>}</button></div>)}</div><div className="dialog-foot"><span><Coins size={14} /> Purse</span><b>{gold} G</b></div></>}
+          {modal === 'shop' && <>
+            <div className="dialog-kicker">THE WAYFARER’S STALL · STAGE {stageNumber}</div><h2>Useful things, fair prices.</h2>
+            <p className="dialog-description">Stock refreshes at every stage. Team healing and buffs apply immediately.</p>
+            <div className="shop-list">{shopItems.map((item) => {
+              const limitedStock = item.id === 'cleanse-herb' || item.id === 'revive-feather'
+              const healingUnavailable = item.id === 'healing-potion' &&
+                (!livingParty.length || livingParty.every((unit) => unit.hp >= unit.maxHp))
+              const attackStacks = party.map((unit) => unit.shopAtkStacks ?? 0)
+              const defenseStacks = party.map((unit) => unit.shopDefStacks ?? 0)
+              const stackText = item.id === 'valor-tonic' || item.id === 'ironbark-draught'
+                ? (item.id === 'valor-tonic' ? attackStacks : defenseStacks)
+                  .filter((count) => count > 0)
+                  .map((count) => count * 25)
+                : []
+              return <div className="shop-row" key={item.id}>
+                <span className="shop-item-icon"><Sparkles size={16} /></span>
+                <div>
+                  <b>{item.name}</b><small>{item.description}</small>
+                  {stackText.length > 0 && <small className="shop-active-bonus">
+                    Active team bonus: +{Math.min(...stackText)}% to +{Math.max(...stackText)}% ({stackText.length} allies).
+                  </small>}
+                </div>
+                <button disabled={gold < item.cost || (limitedStock && sold.includes(item.id)) || healingUnavailable}
+                  onClick={() => buyItem(item.id)}>
+                  {limitedStock && sold.includes(item.id) ? 'SOLD' : <><Coins size={13} /> {item.cost}</>}
+                </button>
+              </div>
+            })}</div>
+            <div className="dialog-foot"><span><Coins size={14} /> Purse</span><b>{gold} G</b></div>
+          </>}
           {modal === 'items' && <>
             <div className="dialog-kicker">YOUR PACK</div><h2>Carry a little magic.</h2>
             <p className="dialog-description">{selectedUnitForItem === 'choose' ? `Choose a hero for ${pendingItem?.replaceAll('-', ' ') ?? 'this item'}.` : 'Select an item to use during this stage.'}</p>

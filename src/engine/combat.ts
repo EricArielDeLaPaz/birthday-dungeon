@@ -1,7 +1,7 @@
 export type Attribute = 'Light' | 'Shadow' | 'Ice' | 'Fire' | 'Sound' | 'Earth'
 export type Role = 'Tank' | 'Assassin' | 'Attacker' | 'Mage' | 'Healer'
 export type StatusKind = 'Burn' | 'Curse' | 'Taunt' | 'Stealth' | 'ATK Up' | 'DEF Up' | 'DEF Down' | 'Freeze' | 'Debuff Immune'
-export type StatusEffect = { kind: StatusKind; turns: number }
+export type StatusEffect = { kind: StatusKind; turns: number; source?: 'skill' | 'shop' }
 export const DEBUFF_STATUS_KINDS: StatusKind[] = ['Burn', 'Curse', 'Freeze', 'Taunt', 'DEF Down']
 export type Skill = {
   name: string
@@ -41,6 +41,8 @@ export type Unit = {
   art?: string
   row?: 'Front' | 'Back'
   freezeImmuneTurns?: number
+  shopAtkStacks?: number
+  shopDefStacks?: number
 }
 
 export type FloatingText = { id: number; targetId: string; text: string; kind: 'damage' | 'heal' | 'status' }
@@ -50,13 +52,16 @@ export const opposingAttribute: Record<Attribute, Attribute> = {
 }
 
 export const sortBySpeed = <T extends Pick<Unit, 'spd'>>(units: T[]) =>
-  [...units].sort((a, b) => b.spd - a.spd)
+  units.map((unit, index) => ({ unit, index }))
+    .sort((a, b) => b.unit.spd - a.unit.spd || a.index - b.index)
+    .map(({ unit }) => unit)
 
 export function calculateDamage(attacker: Unit, defender: Unit, skill: Skill, attackBonus = 0) {
   if (defender.statuses.some((status) => status.kind === 'Stealth')) return 0
   const attack = skill.type === 'physical' ? attacker.physAtk : attacker.magAtk
   const weakened = skill.type === 'physical' && attacker.statuses.some((status) => status.kind === 'Burn')
-  const boosted = attacker.statuses.some((status) => status.kind === 'ATK Up')
+  const boosted = attacker.statuses.some((status) => status.kind === 'ATK Up' && status.source !== 'shop')
+  const shopAttackBonus = 1 + (attacker.shopAtkStacks ?? 0) * 0.25
   const defenseDown = defender.statuses.some((status) => status.kind === 'DEF Down')
   const attackAttributes = [skill.attribute, ...(skill.additionalAttributes ?? [])]
   const advantage = attackAttributes.reduce((total, attribute) => {
@@ -65,7 +70,8 @@ export function calculateDamage(attacker: Unit, defender: Unit, skill: Skill, at
     return total + (dualCancel ? 1 : defender.attributes.includes(opposingAttribute[attribute]) ? 2 : 1)
   }, 0) / attackAttributes.length
   const defense = defender.def * (1 + formationBonus(defender).def) * (defenseDown ? 0.7 : 1) *
-    (defender.statuses.some((status) => status.kind === 'DEF Up') ? 1.25 : 1)
+    (defender.statuses.some((status) => status.kind === 'DEF Up' && status.source !== 'shop') ? 1.25 : 1) *
+    (1 + (defender.shopDefStacks ?? 0) * 0.25)
   const stoneheartMitigation = defender.ability.startsWith('Stoneheart')
   const resonantMitigation = defender.ability.startsWith('Resonant Stone') && defender.hp / defender.maxHp > 0.5
   const passiveMitigation = stoneheartMitigation || resonantMitigation ? 0.85 : 1
@@ -73,7 +79,7 @@ export function calculateDamage(attacker: Unit, defender: Unit, skill: Skill, at
   const debuffAttack = Boolean(skill.effect && (Array.isArray(skill.effect) ? skill.effect : [skill.effect])
     .some((kind) => !['ATK Up', 'DEF Up', 'Stealth'].includes(kind)))
   const ossuaryMitigation = defender.ability.startsWith('Ossuary Aegis') ? 0.75 : 1
-  const damage = attack * (1 + attackBonus) * (weakened ? 0.5 : 1) *
+  const damage = attack * (1 + attackBonus) * shopAttackBonus * (weakened ? 0.5 : 1) *
     (boosted ? 1.25 : 1) * skill.power / 100 * advantage - defense * 0.35
   return Math.max(1, Math.round(damage * passiveMitigation * ossuaryMitigation *
     (enemyAttack ? 0.75 * (debuffAttack ? 0.75 : 1) : 1)))
@@ -100,7 +106,7 @@ export function tickStatuses(unit: Unit): { unit: Unit; damage: number } {
     if (status.kind === 'Burn' || status.kind === 'Curse') {
       damage += Math.max(1, Math.round(unit.maxHp * (status.kind === 'Burn' ? 0.06 : 0.08)))
     }
-    if (status.kind === 'Debuff Immune') return [status]
+    if (status.kind === 'Debuff Immune' || status.source === 'shop') return [status]
     return status.turns > 1 ? [{ ...status, turns: status.turns - 1 }] : []
   })
   const hasFreeze = statuses.some((status) => status.kind === 'Freeze')
@@ -110,7 +116,14 @@ export function tickStatuses(unit: Unit): { unit: Unit; damage: number } {
 
 export function addStatus(unit: Unit, kind: StatusKind, turns = 2): Unit {
   if (isDebuffStatus(kind) && isStatusImmune(unit, kind)) return unit
-  return { ...unit, statuses: [...unit.statuses.filter((status) => status.kind !== kind), { kind, turns }] }
+  const source = 'skill'
+  return {
+    ...unit,
+    statuses: [
+      ...unit.statuses.filter((status) => status.kind !== kind || status.source !== source),
+      { kind, turns, source },
+    ],
+  }
 }
 
 export function isDebuffStatus(kind: StatusKind): boolean {
@@ -153,5 +166,10 @@ export function formationBonus(unit: Unit) {
 }
 
 export function expireStageBuffs(unit: Unit): Unit {
-  return { ...unit, statuses: unit.statuses.filter((status) => status.kind !== 'ATK Up' && status.kind !== 'DEF Up') }
+  return {
+    ...unit,
+    statuses: unit.statuses.filter((status) => status.kind !== 'ATK Up' && status.kind !== 'DEF Up'),
+    shopAtkStacks: 0,
+    shopDefStacks: 0,
+  }
 }
