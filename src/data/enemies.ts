@@ -144,9 +144,9 @@ export const minions: Unit[] = [
 
 export const bosses: Unit[] = [
   enemy('boss-bone-dragon', 'Vaelgor, The Eternal Bone Dragon', 'Attacker', ['Light', 'Shadow', 'Ice', 'Fire', 'Sound', 'Earth'], [8500, 240, 180, 120, 1], 'Ossuary Aegis · permanently reduces incoming damage by 25%; all opposing attributes cancel.', [
-    { ...basic('Abyssal Plague Breath', 'Shadow', 'magic', 'all-enemies', 115, 'Breathes a plague across the active party.', ['Burn', 'Curse', 'Freeze']), description: 'Deals 115% Mag ATK to all enemies. Inflicts 1 role-prioritized debuff on each target.' },
+    { ...basic('Abyssal Plague Breath', 'Shadow', 'magic', 'all-enemies', 150, 'Breathes a plague across the active party.', ['Burn', 'Curse', 'Freeze']), lifesteal: 0.5, description: 'Deals 150% Mag ATK to all enemies and heals Vaelgor for 50% of damage dealt. Inflicts 1 role-prioritized debuff on each target.' },
     placeholder, placeholder,
-    ultimate('Sovereign Execution', 'Shadow', 'physical', 'enemy', 400, 'Executes the frontmost active hero, then the backmost row.'),
+    { ...ultimate('Sovereign Execution', 'Shadow', 'physical', 'enemy', 400, 'Executes the frontmost active hero, then the backmost row.'), lifesteal: 0.5, description: 'Deals 400% Phys ATK to 1 enemy and heals Vaelgor for 50% of damage dealt.' },
   ], { isBoss: true, isColossal: true, bossUltimate: true }),
   enemy('boss-choir-monolith', 'Choir-Warden Monolith', 'Tank', ['Sound', 'Earth'], [790, 39, 48, 38, 17], 'Resonant Stone · Sound/Earth cancellation; takes 15% less damage above half HP.', [
     basic('Shatter Chime', 'Earth', 'magic', 'enemy', 125, 'A resonant earth strike leaves a two-turn Burn.', 'Burn'),

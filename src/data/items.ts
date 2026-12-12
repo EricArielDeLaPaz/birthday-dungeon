@@ -2,6 +2,16 @@ import { addStatus, DEBUFF_STATUS_KINDS, type Unit } from '../engine/combat'
 
 export type ItemId = 'healing-potion' | 'cleanse-herb' | 'valor-tonic' | 'ironbark-draught' | 'revive-feather'
 export type ShopItem = { id: ItemId; name: string; cost: number; description: string }
+export const repeatableShopItemIds: ReadonlySet<ItemId> = new Set([
+  'healing-potion',
+  'valor-tonic',
+  'ironbark-draught',
+])
+
+export function getShopItemCost(item: ShopItem, purchaseCounts: Record<string, number>): number {
+  const purchaseCount = repeatableShopItemIds.has(item.id) ? purchaseCounts[item.id] ?? 0 : 0
+  return Math.round(item.cost * Math.pow(1.5, purchaseCount))
+}
 
 export const shopItems: ShopItem[] = [
   { id: 'healing-potion', name: 'Party Healing Potion', cost: 70, description: 'Heals every living ally by 30% of their Max HP.' },

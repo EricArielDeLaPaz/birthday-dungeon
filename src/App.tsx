@@ -9,10 +9,10 @@ import { BIRTHDAY_CONFIG } from './data/birthdayConfig'
 import { createEnemy } from './data/enemies'
 import { ENEMY_SLOTS, PLAYER_SLOTS } from './data/formationSlots'
 import { heroes, recruits } from './data/heroes'
-import { shopItems, applyItem, type ItemId } from './data/items'
+import { getShopItemCost, repeatableShopItemIds, shopItems, applyItem, type ItemId } from './data/items'
 import { stages, type Stage } from './data/stages'
 import {
-  addStatus, applyRoleHunterDebuff, calculateDamage, chargeGauge, expireStageBuffs, formationBonus,
+  addStatus, applyLifesteal, applyRoleHunterDebuff, calculateDamage, chargeGauge, expireStageBuffs, formationBonus,
   getTargetId, isStatusImmune, opposingAttribute, sortBySpeed, tickStatuses, type FloatingText, type Skill, type Unit,
 } from './engine/combat'
 
@@ -44,10 +44,11 @@ type SavedRun = {
   phaseActedIds?: string[]
   roundNumber?: number
   activeHeroId?: string | null
+  shopPurchaseCounts?: Record<string, number>
   sold?: ItemId[]
   enemiesDefeated?: number
 }
-const SAVE_SCHEMA_VERSION = 8
+const SAVE_SCHEMA_VERSION = 9
 const initialItems: Record<ItemId, number> = {
   'healing-potion': 1, 'cleanse-herb': 0, 'valor-tonic': 0, 'ironbark-draught': 0, 'revive-feather': 0,
 }
@@ -440,6 +441,7 @@ function App() {
   const [selectedTeamSwapId, setSelectedTeamSwapId] = useState<string | null>(null)
   const [teamTab, setTeamTab] = useState<TeamTab>('squad')
   const [sold, setSold] = useState<ItemId[]>(saved?.sold ?? [])
+  const [shopPurchaseCounts, setShopPurchaseCounts] = useState<Record<string, number>>(saved?.shopPurchaseCounts ?? {})
   const [floating, setFloating] = useState<FloatingText[]>([])
   const [cutIn, setCutIn] = useState<{ unit: Unit; skillName: string } | null>(null)
   const [impact, setImpact] = useState<string | null>(null)
@@ -473,10 +475,10 @@ function App() {
 
   useEffect(() => {
     if (started && roster.length && !isResolving) {
-      const next = { schemaVersion: SAVE_SCHEMA_VERSION, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, phaseActedIds, roundNumber, activeHeroId, sold, enemiesDefeated }
+      const next = { schemaVersion: SAVE_SCHEMA_VERSION, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, phaseActedIds, roundNumber, activeHeroId, shopPurchaseCounts, sold, enemiesDefeated }
       localStorage.setItem('mythic-dungeon-save', JSON.stringify(next))
     }
-  }, [started, isResolving, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, phaseActedIds, roundNumber, activeHeroId, sold, enemiesDefeated])
+  }, [started, isResolving, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, phaseActedIds, roundNumber, activeHeroId, shopPurchaseCounts, sold, enemiesDefeated])
 
   useEffect(() => {
     if (!floating.length) return
@@ -529,6 +531,7 @@ function App() {
     setPhaseActedIds([])
     setRoundNumber(1)
     setHostageOfferIds([])
+    setShopPurchaseCounts({})
     setIsResolving(false)
     setStarted(true)
     setVictory(false)
@@ -584,6 +587,8 @@ function App() {
     const bonus = formationBonus(actor)
     const skillDuration = actor.id === 'ember' && (skill.effect === 'Burn' || (Array.isArray(skill.effect) && skill.effect.includes('Burn'))) ? 3 : 2
     const immunityCallouts: string[] = []
+    let lifestealCallout = ''
+    let totalDamageDealt = 0
     const lyraBonus = actor.id === 'lyra' && skill.attribute === 'Ice' && !actor.passiveUsed && skill.type !== 'heal'
     const applySkillEffects = (target: Unit) => {
       const effects = skill.effect ? (Array.isArray(skill.effect) ? skill.effect : [skill.effect]) : []
@@ -616,6 +621,7 @@ function App() {
       } else {
         const passiveSkill = lyraBonus ? { ...skill, power: Math.round(skill.power * 1.25) } : skill
         const damage = calculateDamage(actor, target, passiveSkill, skill.type === 'physical' ? bonus.phys : bonus.mag)
+        totalDamageDealt += Math.min(target.hp, damage)
         const nextTarget = damage === 0 ? target : applySkillEffects({ ...target, hp: Math.max(0, target.hp - damage) })
         if (party.some((unit) => unit.id === target.id)) updatedRoster = updatedRoster.map((unit) => unit.id === target.id ? nextTarget : unit)
         else updatedEnemies = updatedEnemies.map((unit) => unit.id === target.id ? nextTarget : unit)
@@ -625,7 +631,13 @@ function App() {
 
     const actorBeforeCharge = updatedRoster.find((unit) => unit.id === actor.id) ?? actor
     const charged = chargeGauge(actorBeforeCharge, skillIndex)
-    const actorAfterCharge = { ...charged, passiveUsed: actor.passiveUsed || lyraBonus }
+    let actorAfterCharge: Unit = { ...charged, passiveUsed: actor.passiveUsed || lyraBonus }
+    const lifesteal = applyLifesteal(actorAfterCharge, totalDamageDealt, skill.lifesteal)
+    if (lifesteal) {
+      actorAfterCharge = lifesteal.unit
+      texts.push(makeFloat(actor.id, `+${lifesteal.healed}`, 'heal'))
+      lifestealCallout = `${actor.name} restores ${lifesteal.healed} HP through lifesteal.`
+    }
     const actorAfterSkill = skill.selfEffect ? addStatus(actorAfterCharge, skill.selfEffect) : actorAfterCharge
     const actorTick = tickStatuses(actorAfterSkill)
     updatedRoster = updatedRoster.map((unit) => unit.id === actor.id ? actorTick.unit : unit)
@@ -668,7 +680,7 @@ function App() {
     setSelectedEnemyId(null)
     setMessage(`${weaknessHit
       ? `WEAKNESS! 2× DAMAGE! ${actor.name} used ${skill.name}.`
-      : `${actor.name} used ${skill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}`)
+      : `${actor.name} used ${skill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}${lifestealCallout ? ` ${lifestealCallout}` : ''}`)
     setSelectedSkill(null)
     setAttackMode(false)
     window.setTimeout(() => {
@@ -751,6 +763,8 @@ function App() {
       : enemySkill.target === 'all-enemies' ? targets : targets.filter((unit) => unit.id === targetId)
     const roleHunterBreath = actingEnemy.id.startsWith('boss-bone-dragon') && enemySkill.name === 'Abyssal Plague Breath'
     const immunityCallouts: string[] = []
+    let lifestealCallout = ''
+    let totalDamageDealt = 0
 
     targetsForAction.forEach((target) => {
       if (enemySkill.type === 'heal') {
@@ -761,6 +775,7 @@ function App() {
         texts.push(makeFloat(target.id, `+${heal}`, 'heal'))
       } else {
         const damage = calculateDamage(actingEnemy, target, enemySkill)
+        totalDamageDealt += Math.min(target.hp, damage)
         const effects = enemySkill.effect ? (Array.isArray(enemySkill.effect) ? enemySkill.effect : [enemySkill.effect]) : []
         const roleHunterResult = damage > 0 && roleHunterBreath ? applyRoleHunterDebuff(target) : null
         const blocked = damage === 0 || roleHunterBreath ? [] : effects.filter((kind) => isStatusImmune(target, kind))
@@ -789,6 +804,13 @@ function App() {
       }
       return enemySkill.selfEffect ? addStatus(acted, enemySkill.selfEffect) : acted
     })
+    const caster = enemyAfter.find((unit) => unit.id === actingEnemy.id)
+    const enemyLifesteal = caster ? applyLifesteal(caster, totalDamageDealt, enemySkill.lifesteal) : null
+    if (caster && enemyLifesteal) {
+      enemyAfter = enemyAfter.map((unit) => unit.id === caster.id ? enemyLifesteal.unit : unit)
+      texts.push(makeFloat(caster.id, `+${enemyLifesteal.healed}`, 'heal'))
+      lifestealCallout = `${caster.name} restores ${enemyLifesteal.healed} HP through lifesteal.`
+    }
     const actorTick = tickStatuses(enemyAfter.find((unit) => unit.id === actingEnemy.id) ?? actingEnemy)
     enemyAfter = enemyAfter.map((unit) => unit.id === actingEnemy.id ? actorTick.unit : unit)
     if (actorTick.damage) texts.push(makeFloat(actingEnemy.id, `-${actorTick.damage}`, 'damage'))
@@ -843,7 +865,7 @@ function App() {
     }, duration)
     setLog(`${useUltimate
       ? `${actingEnemy.name} unleashes ${enemySkill.name}!`
-      : gauge[0] === 3 ? `${actingEnemy.name} charges ${getUltimateSkill(actingEnemy).name}!` : `${actingEnemy.name} used ${enemySkill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}`)
+      : gauge[0] === 3 ? `${actingEnemy.name} charges ${getUltimateSkill(actingEnemy).name}!` : `${actingEnemy.name} used ${enemySkill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}${lifestealCallout ? ` ${lifestealCallout}` : ''}`)
     return { duration, roster: partyAfter, teamIds: updatedTeamIds, enemies: enemyAfter }
   }
 
@@ -928,6 +950,7 @@ function App() {
   const finishBattle = (defeated = enemies, endingRoster = roster) => {
     if (defeated.some((unit) => unit.hp > 0)) return
     setIsResolving(false)
+    setShopPurchaseCounts({})
     setGold((current) => current + activeStage.reward)
     const afterVictory = endingRoster.map((unit) => {
       const afterPassive = unit.id === 'seraphina'
@@ -964,6 +987,7 @@ function App() {
     if (!nextStage) return
     setModal(null)
     setStageNumber((current) => current + 1)
+    setShopPurchaseCounts({})
     const nextRoster = prepareBattleRoster(currentRoster.map((unit) => ({ ...expireStageBuffs(unit), statuses: [] })), teamIds)
     setRoster(nextRoster)
     setEnemies(nextStage.kind === 'camp' ? [] : randomEnemyGroup(nextStage))
@@ -1031,12 +1055,16 @@ function App() {
   const buyItem = (itemId: ItemId) => {
     const item = shopItems.find((entry) => entry.id === itemId)
     if (!item) throw new Error(`Unknown shop item: ${itemId}`)
+    const currentCost = getShopItemCost(item, shopPurchaseCounts)
     const limitedStock = itemId === 'cleanse-herb' || itemId === 'revive-feather'
-    if (gold < item.cost || (limitedStock && sold.includes(itemId))) return
+    if (gold < currentCost || (limitedStock && sold.includes(itemId))) return
     if (itemId === 'healing-potion' &&
       (!livingParty.length || livingParty.every((unit) => unit.hp >= unit.maxHp))) return
 
-    setGold((current) => current - item.cost)
+    setGold((current) => current - currentCost)
+    if (repeatableShopItemIds.has(itemId)) {
+      setShopPurchaseCounts((current) => ({ ...current, [itemId]: (current[itemId] ?? 0) + 1 }))
+    }
     if (itemId === 'healing-potion') {
       const livingIds = new Set(livingParty.map((unit) => unit.id))
       const updatedRoster = roster.map((unit) => livingIds.has(unit.id) ? applyItem(unit, itemId) : unit)
@@ -1280,6 +1308,7 @@ function App() {
     setPhaseActedIds(savedActedIds)
     setRoundNumber(saved.roundNumber ?? 1)
     setSold(saved.sold ?? [])
+    setShopPurchaseCounts(saved.shopPurchaseCounts ?? {})
     const resumeHero = savedPhase === 'ally'
       ? saved.roster.filter((unit) => saved.teamIds.includes(unit.id) && unit.hp > 0 && !savedActedIds.includes(unit.id))
         .find((unit) => unit.id === saved.activeHeroId) ??
@@ -1341,6 +1370,7 @@ function App() {
             setTeamIds([])
             setEnemies([])
             setActiveHeroId(null)
+            setShopPurchaseCounts({})
             setSaved(null)
             localStorage.removeItem('mythic-dungeon-save')
           }}>Return to Start <ChevronRight size={16} /></button>
@@ -1420,7 +1450,7 @@ function App() {
           <div className="victory-summary"><span><Swords size={16} /> {turns} turns</span><span><UsersRound size={16} /> {party.length} companions</span><span><Coins size={16} /> {gold} gold earned</span></div>
           <div className="victory-party">{party.map((unit) => <div key={unit.id}><Avatar unit={unit} compact /><b>{unit.name}</b></div>)}</div>
           <p className="victory-signature">{BIRTHDAY_CONFIG.fromSignature}</p>
-          <button className="gold-button" onClick={() => { setStarted(false); setVictory(false); setDefeat(false); setStageNumber(1); setSaved(null); setRoster([]); setTeamIds([]); setLog('') }}>Begin another legend <ChevronRight size={16} /></button>
+          <button className="gold-button" onClick={() => { setStarted(false); setVictory(false); setDefeat(false); setStageNumber(1); setShopPurchaseCounts({}); setSaved(null); setRoster([]); setTeamIds([]); setLog('') }}>Begin another legend <ChevronRight size={16} /></button>
         </div>
       </main>
     )
@@ -1593,6 +1623,7 @@ function App() {
             <div className="dialog-kicker">THE WAYFARER’S STALL · STAGE {stageNumber}</div><h2>Useful things, fair prices.</h2>
             <p className="dialog-description">Stock refreshes at every stage. Team healing and buffs apply immediately.</p>
             <div className="shop-list">{shopItems.map((item) => {
+              const currentCost = getShopItemCost(item, shopPurchaseCounts)
               const limitedStock = item.id === 'cleanse-herb' || item.id === 'revive-feather'
               const healingUnavailable = item.id === 'healing-potion' &&
                 (!livingParty.length || livingParty.every((unit) => unit.hp >= unit.maxHp))
@@ -1611,9 +1642,9 @@ function App() {
                     Active team bonus: +{Math.min(...stackText)}% to +{Math.max(...stackText)}% ({stackText.length} allies).
                   </small>}
                 </div>
-                <button disabled={gold < item.cost || (limitedStock && sold.includes(item.id)) || healingUnavailable}
+                <button disabled={gold < currentCost || (limitedStock && sold.includes(item.id)) || healingUnavailable}
                   onClick={() => buyItem(item.id)}>
-                  {limitedStock && sold.includes(item.id) ? 'SOLD' : <><Coins size={13} /> {item.cost}</>}
+                  {limitedStock && sold.includes(item.id) ? 'SOLD' : <><Coins size={13} /> {currentCost}</>}
                 </button>
               </div>
             })}</div>

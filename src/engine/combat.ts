@@ -15,6 +15,7 @@ export type Skill = {
   selfEffect?: StatusKind
   gaugeDrain?: number
   cleanseDebuffs?: boolean
+  lifesteal?: number
   description: string
 }
 export type Unit = {
@@ -83,6 +84,12 @@ export function calculateDamage(attacker: Unit, defender: Unit, skill: Skill, at
     (boosted ? 1.25 : 1) * skill.power / 100 * advantage - defense * 0.35
   return Math.max(1, Math.round(damage * passiveMitigation * ossuaryMitigation *
     (enemyAttack ? 0.75 * (debuffAttack ? 0.75 : 1) : 1)))
+}
+
+export function applyLifesteal(caster: Unit, totalDamageDealt: number, lifesteal?: number): { unit: Unit; healed: number } | null {
+  if (!lifesteal || totalDamageDealt <= 0 || caster.hp <= 0) return null
+  const hp = Math.min(caster.maxHp, caster.hp + Math.round(totalDamageDealt * lifesteal))
+  return { unit: { ...caster, hp }, healed: hp - caster.hp }
 }
 
 export function chargeGauge(unit: Unit, skillIndex: number): Unit {
