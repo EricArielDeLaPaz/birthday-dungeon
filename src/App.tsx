@@ -49,7 +49,7 @@ type SavedRun = {
   sold?: ItemId[]
   enemiesDefeated?: number
 }
-const SAVE_SCHEMA_VERSION = 10
+const SAVE_SCHEMA_VERSION = 11
 const initialItems: Record<ItemId, number> = {
   'healing-potion': 1, 'cleanse-herb': 0, 'valor-tonic': 0, 'ironbark-draught': 0, 'revive-feather': 0,
 }
@@ -299,9 +299,9 @@ function StatusMarks({ unit }: { unit: Unit }) {
   const passiveStacks = unit.vaelgorPassiveStacks ?? 0
   const vaelgorBuffMarks = passiveStacks
     ? [
-      <span key="vaelgor-passive" title="Vaelgor gains a random permanent buff on Ultimate casts">PASSIVE {passiveStacks}/5</span>,
-      ...(unit.vaelgorAtkStacks ? [<span key="vaelgor-atk" title={`+10% Physical and Magic ATK per stack`}>ATK +10% (x{unit.vaelgorAtkStacks})</span>] : []),
-      ...(unit.vaelgorDefStacks ? [<span key="vaelgor-def" title="+10% DEF per stack">DEF +10% (x{unit.vaelgorDefStacks})</span>] : []),
+      <span key="vaelgor-passive" title="First four Ultimate casts alternate DEF, ATK, DEF, ATK; the fifth is random">PASSIVE {passiveStacks}/5</span>,
+      ...(unit.vaelgorAtkStacks ? [<span key="vaelgor-atk" title={`+10% Physical and Magic ATK per stack`}>ATK +{unit.vaelgorAtkStacks * 10}% (x{unit.vaelgorAtkStacks})</span>] : []),
+      ...(unit.vaelgorDefStacks ? [<span key="vaelgor-def" title="+10% DEF per stack">DEF +{unit.vaelgorDefStacks * 10}% (x{unit.vaelgorDefStacks})</span>] : []),
     ]
     : []
   if (!unit.statuses.length && !vaelgorBuffMarks.length) return null
@@ -387,7 +387,7 @@ function FormationPad({
       {(colossalBoss || bossSolo) && <span className={`colossal-boss-dais ${bossSolo ? 'solo-boss-dais' : ''}`} aria-hidden="true" />}
       {placed.map(({ unit, row, x, y, zIndex }) => {
         const isHero = !isEnemyPad
-        const isValidTarget = targetType && (
+        const isValidTarget = unit.hp > 0 && targetType && (
           (isHero && (targetType === 'ally' || targetType === 'all-allies' || (targetType === 'self' && unit.id === activeHeroId))) ||
           (isEnemyPad && (targetType === 'enemy' || targetType === 'all-enemies'))
         )
@@ -439,7 +439,7 @@ function App() {
   const [victory, setVictory] = useState(false)
   const [defeat, setDefeat] = useState(false)
   const [stageNumber, setStageNumber] = useState(saved?.stageNumber ?? 1)
-  const [gold, setGold] = useState(saved?.gold ?? 60)
+  const [gold, setGold] = useState(saved?.gold ?? 200)
   const [roster, setRoster] = useState<Unit[]>(saved?.roster ?? [])
   const [teamIds, setTeamIds] = useState<string[]>(saved?.teamIds ?? [])
   const [enemies, setEnemies] = useState<Unit[]>([])
@@ -485,12 +485,13 @@ function App() {
   const opposingPhaseOrder = phase === 'ally' ? enemyTurnOrder : allyTurnOrder
   const opposingPhase = phase === 'ally' ? 'enemy' : 'ally'
   const activeHero = livingParty.find((unit) => unit.id === activeHeroId) ?? livingParty[0]
+  const actionsLocked = phase !== 'ally' || isResolving
   const activeStage = stages[Math.min(stageNumber - 1, stages.length - 1)]
   const stage = activeStage
   const detailsUnit = roster.find((unit) => unit.id === selectedDetailsId) ??
     enemies.find((unit) => unit.id === selectedDetailsId)
   const detailsAreEnemy = detailsUnit ? enemies.some((unit) => unit.id === detailsUnit.id) : false
-  const ultimateChargeMax = detailsAreEnemy ? 4 : 5
+  const ultimateChargeMax = 4
   const detailsHaveDualAttribute = detailsUnit?.attributes.some((attribute) =>
     detailsUnit.attributes.includes(opposingAttribute[attribute]),
   ) ?? false
@@ -545,10 +546,11 @@ function App() {
     const preparedRoster = prepareBattleRoster(initial.roster, initial.teamIds)
     const initialEnemies = randomEnemyGroup(stages[0])
     const initialPhase = getStartingPhase(preparedRoster, initial.teamIds, initialEnemies)
+    setModal(null)
     setRoster(preparedRoster)
     setTeamIds(initial.teamIds)
     setStageNumber(1)
-    setGold(60)
+    setGold(200)
     setTurns(0)
     setEnemiesDefeated(0)
     setItems(initialItems)
@@ -789,11 +791,7 @@ function App() {
     const enemySkill = useUltimate ? getUltimateSkill(actingEnemy) : isUmbral
       ? { ...actingEnemy.skills[0], name: 'Eclipse Brand · Umbral', power: 205, attribute: 'Shadow' as const, type: 'physical' as const, target: 'enemy' as const, description: 'Deals 205% Phys ATK to 1 enemy. Inflicts Burn (2t) on 1 enemy.', effect: 'Burn' as const }
       : actingEnemy.skills[0]
-    const finalExecution = actingEnemy.isColossal && useUltimate
-    const targetId = finalExecution
-      ? [...targets].sort((a, b) => (a.row === 'Front' ? 0 : 1) - (b.row === 'Front' ? 0 : 1))
-        .find((unit) => unit.row === 'Front')?.id ?? targets.find((unit) => unit.row === 'Back')?.id
-      : enemySkill.target === 'enemy' ? getTargetId(targets) : undefined
+    const targetId = enemySkill.target === 'enemy' ? getTargetId(targets) : undefined
     const enemyTeamHeal = enemySkill.type === 'heal' && enemySkill.target === 'all-allies'
     const targetsForAction = enemyTeamHeal
       ? enemyAfter.filter((unit) => unit.hp > 0)
@@ -846,7 +844,9 @@ function App() {
       useUltimate &&
       enemySkill.name === 'Sovereign Execution' &&
       (actingEnemy.vaelgorPassiveStacks ?? 0) < 5) {
-      const gainsAttack = rollVaelgorAttackBuff()
+      const gainsAttack = (actingEnemy.vaelgorPassiveStacks ?? 0) === 4
+        ? rollVaelgorAttackBuff()
+        : (actingEnemy.vaelgorPassiveStacks ?? 0) % 2 === 1
       const caster = enemyAfter.find((unit) => unit.id === actingEnemy.id)
       if (caster) {
         const passiveStacks = (caster.vaelgorPassiveStacks ?? 0) + 1
@@ -956,6 +956,7 @@ function App() {
       return
     }
     if (turnStartingPhase === 'enemy') setRoundNumber((current) => current + 1)
+    setModal(null)
     setPhase('enemy')
     setPhaseActedIds([])
     setIsResolving(true)
@@ -986,6 +987,7 @@ function App() {
       return
     }
     const nextActedIds = [...actedIds, actingEnemy.id]
+    setModal(null)
     setPhase('enemy')
     setPhaseActedIds(nextActedIds)
     const action = enemyTurn(currentEnemies, currentRoster, currentTeamIds, actingEnemy.id)
@@ -1119,6 +1121,7 @@ function App() {
   }
 
   const buyItem = (itemId: ItemId) => {
+    if (actionsLocked) return
     const item = shopItems.find((entry) => entry.id === itemId)
     if (!item) throw new Error(`Unknown shop item: ${itemId}`)
     const currentCost = getShopItemCost(item, shopPurchaseCounts)
@@ -1154,6 +1157,7 @@ function App() {
   }
 
   const handleInventoryItem = (itemId: ItemId, selectedTargetId?: string) => {
+    if (actionsLocked) return
     const isRevive = itemId === 'revive-feather'
     if (items[itemId] <= 0) return
     if (itemId === 'healing-potion') {
@@ -1235,10 +1239,12 @@ function App() {
   }
 
   const chooseTeamMember = (unit: Unit) => {
+    if (actionsLocked) return
     setSelectedTeamSwapId((selected) => selected === unit.id ? null : unit.id)
   }
 
   const chooseFormationSlot = (row: 'Front' | 'Back', targetId?: string) => {
+    if (actionsLocked) return
     const source = roster.find((unit) => unit.id === selectedTeamSwapId)
     if (!source) return
     const sourceInTeam = teamIds.includes(source.id)
@@ -1280,6 +1286,7 @@ function App() {
   }
 
   const moveToBench = (unit: Unit) => {
+    if (actionsLocked) return
     if (teamIds.length <= 1) return
     setTeamIds((current) => current.filter((id) => id !== unit.id))
     if (activeHeroId === unit.id) setActiveHeroId(firstLivingHero(roster, teamIds.filter((id) => id !== unit.id))?.id ?? null)
@@ -1287,6 +1294,7 @@ function App() {
   }
 
   const swapInBench = (unit: Unit) => {
+    if (actionsLocked) return
     if (teamIds.length >= 5) {
       setSelectedTeamSwapId(unit.id)
       return
@@ -1309,7 +1317,7 @@ function App() {
   }
 
   const selectSkill = (index: number) => {
-    if (!activeHero) return
+    if (actionsLocked || !activeHero) return
     if (selectedSkill === index) {
       setSelectedSkill(null)
       setSelectedEnemyId(null)
@@ -1335,6 +1343,7 @@ function App() {
   }
 
   const chooseTarget = (unit: Unit) => {
+    if (actionsLocked || unit.hp <= 0) return
     if (modal === 'details') {
       setSelectedDetailsId(unit.id)
       return
@@ -1369,6 +1378,7 @@ function App() {
     setDefeat(false)
     setHostagesLeft(saved.hostagesLeft ?? 0)
     const savedPhase = saved.phase ?? 'ally'
+    if (savedPhase === 'enemy') setModal(null)
     const savedStartingPhase = saved.startingPhase ?? savedPhase
     const savedActedIds = saved.phaseActedIds ?? []
     setPhase(savedPhase)
@@ -1409,9 +1419,18 @@ function App() {
   }
 
   const openTeamModal = () => {
+    if (actionsLocked) return
     setTeamTab('squad')
     setSelectedTeamSwapId(null)
     setModal('team')
+  }
+  const openShop = () => {
+    if (actionsLocked) return
+    setModal('shop')
+  }
+  const openItems = () => {
+    if (actionsLocked) return
+    setModal('items')
   }
 
   if (!started && defeat) {
@@ -1431,7 +1450,7 @@ function App() {
             setDefeat(false)
             setVictory(false)
             setStageNumber(1)
-            setGold(60)
+            setGold(200)
             setTurns(0)
             setEnemiesDefeated(0)
             setRoster([])
@@ -1518,7 +1537,7 @@ function App() {
           <div className="victory-summary"><span><Swords size={16} /> {turns} turns</span><span><UsersRound size={16} /> {party.length} companions</span><span><Coins size={16} /> {gold} gold earned</span></div>
           <div className="victory-party">{party.map((unit) => <div key={unit.id}><Avatar unit={unit} compact /><b>{unit.name}</b></div>)}</div>
           <p className="victory-signature">{BIRTHDAY_CONFIG.fromSignature}</p>
-          <button className="gold-button" onClick={() => { setStarted(false); setVictory(false); setDefeat(false); setStageNumber(1); setShopPurchaseCounts({}); setSaved(null); setRoster([]); setTeamIds([]); setLog('') }}>Begin another legend <ChevronRight size={16} /></button>
+          <button className="gold-button" onClick={() => { setStarted(false); setVictory(false); setDefeat(false); setStageNumber(1); setGold(200); setShopPurchaseCounts({}); setSaved(null); setRoster([]); setTeamIds([]); setLog('') }}>Begin another legend <ChevronRight size={16} /></button>
         </div>
       </main>
     )
@@ -1578,15 +1597,11 @@ function App() {
               </button>
             })}
           </div>
-          <button className="sidebar-link" onClick={openTeamModal}><UsersRound size={14} /> Edit formation <ChevronRight size={13} /></button>
+          <button className="sidebar-link" disabled={actionsLocked} onClick={openTeamModal}><UsersRound size={14} /> Edit formation <ChevronRight size={13} /></button>
           <div className={`turn-status ${phase}-phase`} role="status"><span>ROUND {roundNumber} · {phase === 'ally' ? 'ALLY PHASE' : 'ENEMY PHASE'}</span><b>{isResolving ? `${phase === 'ally' ? 'Ally' : 'Enemy'} action resolving` : phase === 'ally' ? `${activeHero?.name ?? 'No active ally'} · Your turn` : 'Enemy actions pending'}</b></div>
         </aside>
 
-        <section className={`arena ${attackMode ? 'attack-open' : ''} ${impact ? 'impact' : ''} ${vfxEvent?.targetMode === 'aoe' ? 'impact-aoe' : vfxEvent ? 'impact-single' : ''} ${vfxEvent?.targetSide === 'heroes' ? 'impact-targets-heroes' : ''} ${vfxEvent?.intensity ? `impact-${vfxEvent.intensity}` : ''}`} data-impact={impact ?? undefined} data-area={stage.areaId} onClick={(event) => {
-          if ((event.target as HTMLElement).closest('.pad-unit') || selectedSkill === null || !activeHero) return
-          const skill = activeHero.skills[selectedSkill]
-          if (skill.target === 'all-enemies' || skill.target === 'all-allies') executePlayerSkill(selectedSkill)
-        }}>
+        <section className={`arena ${attackMode ? 'attack-open' : ''} ${impact ? 'impact' : ''} ${vfxEvent?.targetMode === 'aoe' ? 'impact-aoe' : vfxEvent ? 'impact-single' : ''} ${vfxEvent?.targetSide === 'heroes' ? 'impact-targets-heroes' : ''} ${vfxEvent?.intensity ? `impact-${vfxEvent.intensity}` : ''}`} data-impact={impact ?? undefined} data-area={stage.areaId}>
           <div className="arena-topline"><span><i /> {stage.areaName}</span><b>STAGE {String(stage.number).padStart(2, '0')} <small>/ 16</small></b></div>
           <div className="battle-callout" role="status" aria-live="polite">{log}</div>
           <div className="arena-location"><span>✦</span><h2>{stage.title}</h2><p>{stage.description}</p></div>
@@ -1602,7 +1617,7 @@ function App() {
               const ready = index === 0 || gauge >= skill.cost
               const targetLabel = skill.target === 'all-enemies' || skill.target === 'all-allies' ? 'AOE' : 'SINGLE'
               const skillAttributes = [skill.attribute, ...(skill.additionalAttributes ?? [])].join('/')
-              return <button className={`skill-card ${ready ? 'ready' : 'charging'} ${selectedSkill === index ? 'chosen' : ''} ${index === 3 ? 'ultimate-card' : ''}`} key={skill.name} onClick={() => selectSkill(index)} title={skill.description}>
+              return <button className={`skill-card ${ready ? 'ready' : 'charging'} ${selectedSkill === index ? 'chosen' : ''} ${index === 3 ? 'ultimate-card' : ''}`} key={skill.name} disabled={actionsLocked} onClick={() => selectSkill(index)} title={skill.description}>
                 <span className="skill-topline"><span className="skill-level">{index === 0 ? 'BASIC' : index === 3 ? 'ULTIMATE' : `STAGE ${index}`}</span><span className="skill-attribute"><i>{({ Light: '✦', Shadow: '◈', Ice: '❄', Fire: '♨', Sound: '♫', Earth: '⬟' })[skill.attribute]}</i>{skillAttributes} · {targetLabel}</span></span>
                 <b>{skill.name}</b>
                 <span className="skill-scale"><i>{skill.type.toUpperCase()} · {skill.power}%</i><strong>{index === 0 ? 'READY' : `${gauge}/${skill.cost}`}</strong></span>
@@ -1614,8 +1629,8 @@ function App() {
             })}
           </div>}
           <div className="bottom-actions">
-            {attackMode ? <><button onClick={() => setModal('items')}><Backpack size={15} /> Items</button><button onClick={() => setModal('shop')}><ShoppingBag size={15} /> Shop</button><button className="back-action" onClick={() => { setAttackMode(false); setSelectedSkill(null) }}><ArrowLeft size={15} /> Back</button></>
-              : <><button className="primary-action" disabled={isResolving || !livingParty.length} onClick={() => { setAttackMode(true); setSelectedSkill(null) }}><Swords size={16} /> {isResolving ? 'Resolving…' : 'Attack'}</button><button onClick={() => setModal('items')}><Backpack size={15} /> Items</button><button onClick={() => setModal('shop')}><ShoppingBag size={15} /> Shop</button><button onClick={openTeamModal}><UsersRound size={15} /> Team</button></>}
+            {attackMode ? <><button disabled={actionsLocked} onClick={openItems}><Backpack size={15} /> Items</button><button disabled={actionsLocked} onClick={openShop}><ShoppingBag size={15} /> Shop</button><button className="back-action" onClick={() => { setAttackMode(false); setSelectedSkill(null) }}><ArrowLeft size={15} /> Back</button></>
+              : <><button className="primary-action" disabled={actionsLocked || !livingParty.length} onClick={() => { setAttackMode(true); setSelectedSkill(null) }}><Swords size={16} /> {isResolving ? 'Resolving…' : 'Attack'}</button><button disabled={actionsLocked} onClick={openItems}><Backpack size={15} /> Items</button><button disabled={actionsLocked} onClick={openShop}><ShoppingBag size={15} /> Shop</button><button disabled={actionsLocked} onClick={openTeamModal}><UsersRound size={15} /> Team</button></>}
           </div>
         </section>
 
@@ -1656,8 +1671,8 @@ function App() {
               {detailsUnit.statuses.map((status) => <span key={`${status.kind}-${status.source ?? 'skill'}`}>{status.kind} · {status.turns}t</span>)}
               {(detailsUnit.vaelgorPassiveStacks ?? 0) > 0 && <>
                 <span>Passive stacks · {detailsUnit.vaelgorPassiveStacks}/5</span>
-                {(detailsUnit.vaelgorAtkStacks ?? 0) > 0 && <span>ATK +10% (x{detailsUnit.vaelgorAtkStacks})</span>}
-                {(detailsUnit.vaelgorDefStacks ?? 0) > 0 && <span>DEF +10% (x{detailsUnit.vaelgorDefStacks})</span>}
+                {(detailsUnit.vaelgorAtkStacks ?? 0) > 0 && <span>ATK +{(detailsUnit.vaelgorAtkStacks ?? 0) * 10}% (x{detailsUnit.vaelgorAtkStacks})</span>}
+                {(detailsUnit.vaelgorDefStacks ?? 0) > 0 && <span>DEF +{(detailsUnit.vaelgorDefStacks ?? 0) * 10}% (x{detailsUnit.vaelgorDefStacks})</span>}
               </>}
               {!detailsUnit.statuses.length && !(detailsUnit.vaelgorPassiveStacks ?? 0) && <span>None</span>}
             </div>
@@ -1716,19 +1731,19 @@ function App() {
                     Active team bonus: +{Math.min(...stackText)}% to +{Math.max(...stackText)}% ({stackText.length} allies).
                   </small>}
                 </div>
-                <button disabled={gold < currentCost || (limitedStock && sold.includes(item.id)) || healingUnavailable}
+                <button disabled={actionsLocked || gold < currentCost || (limitedStock && sold.includes(item.id)) || healingUnavailable}
                   onClick={() => buyItem(item.id)}>
                   {limitedStock && sold.includes(item.id) ? 'SOLD' : <><Coins size={13} /> {currentCost}</>}
                 </button>
               </div>
             })}</div>
-            <div className="dialog-foot"><span><Coins size={14} /> Purse</span><b>{gold} G</b></div>
+            <div className="dialog-foot"><b>{gold} G</b></div>
           </>}
           {modal === 'items' && <>
             <div className="dialog-kicker">YOUR PACK</div><h2>Carry a little magic.</h2>
             <p className="dialog-description">{selectedUnitForItem === 'choose' ? `Choose a hero for ${pendingItem?.replaceAll('-', ' ') ?? 'this item'}.` : 'Select an item to use during this stage.'}</p>
             <div className="inventory-list">{shopItems.map((item) => <button key={item.id}
-              disabled={items[item.id] < 1 || (item.id === 'revive-feather' && !roster.some((unit) => unit.hp <= 0))}
+              disabled={actionsLocked || items[item.id] < 1 || (item.id === 'revive-feather' && !roster.some((unit) => unit.hp <= 0))}
               className="inventory-row" onClick={() => handleInventoryItem(item.id)}>
               <span className="inventory-count">{items[item.id]}</span><span><b>{item.name}</b><small>{item.description}</small></span><ChevronRight size={15} />
             </button>)}</div>
@@ -1738,6 +1753,7 @@ function App() {
               const targets = choosingRevive ? roster.filter((unit) => unit.hp <= 0) : party.filter((unit) => unit.hp > 0)
               return <div className="item-targets"><b>{choosingRevive ? 'FALLEN TEAMMATES' : 'USE ON'}</b>
                 {targets.length ? targets.map((unit) => <button key={unit.id}
+                  disabled={actionsLocked}
                   onClick={() => pendingItem ? handleInventoryItem(pendingItem, unit.id) : setSelectedUnitForItem(unit.id)}
                   className={selectedUnitForItem === unit.id ? 'picked' : ''}>
                   <Avatar unit={unit} compact />{unit.name} <small>{unit.hp}/{unit.maxHp}{!teamIds.includes(unit.id) ? ' · BENCH' : ''}</small>
@@ -1760,8 +1776,8 @@ function App() {
             <h2>Your team, your tactics.</h2>
             <p className="dialog-description">Select a hero, then choose a glowing formation slot to move or replace a teammate.</p>
             <div className="team-tabs" role="tablist" aria-label="Team manager sections">
-              <button role="tab" aria-selected={teamTab === 'squad'} className={teamTab === 'squad' ? 'active' : ''} onClick={() => setTeamTab('squad')}>SQUAD & FORMATION</button>
-              <button role="tab" aria-selected={teamTab === 'enemies'} className={teamTab === 'enemies' ? 'active' : ''} onClick={() => setTeamTab('enemies')}>STAGE ENEMIES ({enemies.length})</button>
+              <button role="tab" aria-selected={teamTab === 'squad'} className={teamTab === 'squad' ? 'active' : ''} disabled={actionsLocked} onClick={() => setTeamTab('squad')}>SQUAD & FORMATION</button>
+              <button role="tab" aria-selected={teamTab === 'enemies'} className={teamTab === 'enemies' ? 'active' : ''} disabled={actionsLocked} onClick={() => setTeamTab('enemies')}>STAGE ENEMIES ({enemies.length})</button>
             </div>
             {teamTab === 'squad' ? <div className="team-manager">
               <div className="formation-board">
@@ -1776,7 +1792,7 @@ function App() {
                     const buffActive = bonus ? bonus.phys > 0 || bonus.mag > 0 || bonus.def > 0 || bonus.heal > 0 : false
                     const targetable = Boolean(selectedTeamSwapId && selectedTeamSwapId !== unit?.id)
                     return <article className={`formation-slot-wrap formation-slot-position formation-${slot.row} ${targetable ? 'slot-targetable' : ''}`} key={`${row}-${slot.slot}`} style={{ left: row === 'Back' ? '28%' : '72%', top: `${slot.y}%`, zIndex: slot.zIndex }}>
-                      <button className={`formation-slot ${unit ? '' : 'empty'} ${unit && selectedTeamSwapId === unit.id ? 'swap-selected' : ''} ${targetable ? 'slot-targetable' : ''}`} onClick={() => {
+                      <button className={`formation-slot ${unit ? '' : 'empty'} ${unit && selectedTeamSwapId === unit.id ? 'swap-selected' : ''} ${targetable ? 'slot-targetable' : ''}`} disabled={actionsLocked} onClick={() => {
                         if (selectedTeamSwapId) chooseFormationSlot(row, unit?.id)
                         else if (unit) chooseTeamMember(unit)
                       }}>
@@ -1794,7 +1810,7 @@ function App() {
                         </>}
                         {targetable && <strong className="slot-target-label">CLICK TO SWAP / MOVE HERE</strong>}
                       </button>
-                      {unit && <button className="move-to-bench" disabled={teamIds.length <= 1} onClick={() => moveToBench(unit)}>MOVE TO BENCH</button>}
+                      {unit && <button className="move-to-bench" disabled={actionsLocked || teamIds.length <= 1} onClick={() => moveToBench(unit)}>MOVE TO BENCH</button>}
                     </article>
                   })}
                 </div>
@@ -1802,11 +1818,11 @@ function App() {
               <aside className="team-bench">
                 <header><b>RECRUITED BENCH</b><span>{roster.length - teamIds.length} available</span></header>
                 <div className="bench-roster">{roster.filter((unit) => !teamIds.includes(unit.id)).map((unit) => <article className={`bench-card ${selectedTeamSwapId === unit.id ? 'swap-selected' : ''}`} key={unit.id}>
-                  <button className="bench-hero-select" onClick={() => chooseTeamMember(unit)} aria-pressed={selectedTeamSwapId === unit.id}>
+                  <button className="bench-hero-select" disabled={actionsLocked} onClick={() => chooseTeamMember(unit)} aria-pressed={selectedTeamSwapId === unit.id}>
                     <Avatar unit={unit} compact />
                     <span><b>{unit.name}</b><small>{unit.role} · {unit.attributes.join(' / ')}</small><small>HP {unit.hp}/{unit.maxHp} · PHY {unit.physAtk} · MAG {unit.magAtk}</small></span>
                   </button>
-                  <button className="bench-swap-button" onClick={() => swapInBench(unit)}>{teamIds.length < 5 ? 'SWAP IN' : 'SELECT TO SWAP'}</button>
+                  <button className="bench-swap-button" disabled={actionsLocked} onClick={() => swapInBench(unit)}>{teamIds.length < 5 ? 'SWAP IN' : 'SELECT TO SWAP'}</button>
                 </article>)}</div>
               </aside>
             </div> : <div className="team-enemies">{enemies.length ? enemies.map((unit) => <article key={unit.id}><Avatar unit={unit} compact /><span><b>{unit.name}</b><small>{unit.role} · {unit.attributes.join(' / ')} · {unit.hp}/{unit.maxHp} HP</small><small>PHY ATK {unit.physAtk} · MAG ATK {unit.magAtk} · DEF {unit.def} · SPD {unit.spd}</small><small>PASSIVE · {unit.ability}</small><small>BASIC · {unit.skills[0].name} — {unit.skills[0].description}</small><small>ULTIMATE · {getUltimateSkill(unit).name} — {getUltimateSkill(unit).description}</small></span></article>) : <p className="dialog-description">There are no enemies at this camp.</p>}</div>}

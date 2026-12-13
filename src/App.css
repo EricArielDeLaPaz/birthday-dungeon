@@ -112,6 +112,7 @@ button:disabled { cursor: not-allowed; }
 .status-marks span { padding: 2px 3px; border: 1px solid #635A49; color: #E0C98F; background: #25231F; font: 6px var(--mono); }
 .sidebar-link { display: flex; width: 100%; min-height: 34px; align-items: center; justify-content: center; gap: 7px; margin-top: 12px; padding: 7px; border: 1px solid var(--slate-700); color: #D8DDE5; background: #202530; font-size: 9px; cursor: pointer; }
 .sidebar-link:hover { border-color: var(--gold); color: var(--bone); }
+.sidebar-link:disabled { opacity: .45; }
 .enemy-inspect-hint { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 13px; color: var(--muted); font-size: 8px; }
 
 .arena { position: relative; z-index: 1; min-width: 0; min-height: 620px; border: 1px solid #343C4E; background: #1519209e; }

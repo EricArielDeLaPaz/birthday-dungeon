@@ -144,7 +144,7 @@ export const minions: Unit[] = [
 ]
 
 export const bosses: Unit[] = [
-  enemy('boss-bone-dragon', 'Vaelgor, The Eternal Bone Dragon', 'Attacker', ['Light', 'Shadow', 'Ice', 'Fire', 'Sound', 'Earth'], [8500, 160, 160, 120, 120], 'Ossuary Aegis · gains +10% ATK or DEF per Ultimate cast, stacking up to 5 times.', [
+  enemy('boss-bone-dragon', 'Vaelgor, The Eternal Bone Dragon', 'Attacker', ['Light', 'Shadow', 'Ice', 'Fire', 'Sound', 'Earth'], [8500, 160, 160, 120, 120], 'Ossuary Aegis · first four Ultimates grant DEF, ATK, DEF, ATK; the fifth randomly grants ATK or DEF (5 stacks maximum).', [
     { ...basic('Abyssal Plague Breath', 'Shadow', 'magic', 'all-enemies', 150, 'Breathes a plague across the active party.', ['Burn', 'Curse', 'Freeze']), lifesteal: 0.5, description: 'Deals 150% Mag ATK to all enemies and heals Vaelgor for 50% of damage dealt. Inflicts 1 role-prioritized debuff on each target.' },
     placeholder, placeholder,
     { ...ultimate('Sovereign Execution', 'Shadow', 'physical', 'enemy', 500, 'Executes the frontmost active hero, then the backmost row.'), lifesteal: 1, description: 'Deals 500% Phys ATK to 1 enemy and heals Vaelgor for 100% of damage dealt.' },

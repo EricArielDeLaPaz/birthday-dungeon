@@ -2,7 +2,7 @@ export type Attribute = 'Light' | 'Shadow' | 'Ice' | 'Fire' | 'Sound' | 'Earth'
 export type Role = 'Tank' | 'Assassin' | 'Attacker' | 'Mage' | 'Healer'
 export type StatusKind = 'Burn' | 'Curse' | 'Taunt' | 'Stealth' | 'ATK Up' | 'DEF Up' | 'DEF Down' | 'Freeze' | 'Debuff Immune'
 export type StatusEffect = { kind: StatusKind; turns: number; source?: 'skill' | 'shop' }
-export const DEBUFF_STATUS_KINDS: StatusKind[] = ['Burn', 'Curse', 'Freeze', 'Taunt', 'DEF Down']
+export const DEBUFF_STATUS_KINDS: StatusKind[] = ['Burn', 'Curse', 'Freeze', 'DEF Down']
 export type Skill = {
   name: string
   cost: number
@@ -100,15 +100,18 @@ export function applyLifesteal(caster: Unit, totalDamageDealt: number, lifesteal
 export function chargeGauge(unit: Unit, skillIndex: number): Unit {
   const gauge = [...unit.gauge] as Unit['gauge']
   if (skillIndex === 0) {
-    for (let i = 0; i < gauge.length; i += 1) gauge[i] += 1
+    for (let i = 0; i < gauge.length; i += 1) gauge[i] = Math.min(4, gauge[i] + 1)
   } else gauge[skillIndex - 1] = 0
   return { ...unit, gauge }
 }
 
 export function getTargetId(targets: Unit[]) {
-  const taunter = targets.find((unit) => unit.role === 'Tank' && unit.hp > 0 &&
-    unit.statuses.some((status) => status.kind === 'Taunt'))
-  return taunter?.id ?? targets.find((unit) => unit.hp > 0)?.id
+  const livingTargets = targets.filter((unit) => unit.hp > 0)
+  const tauntingTargets = livingTargets.filter((unit) =>
+    unit.statuses.some((status) => status.kind === 'Taunt'),
+  )
+  const candidates = tauntingTargets.length ? tauntingTargets : livingTargets
+  return candidates.length ? candidates[Math.floor(Math.random() * candidates.length)].id : undefined
 }
 
 export function tickStatuses(unit: Unit): { unit: Unit; damage: number } {
