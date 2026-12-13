@@ -44,6 +44,9 @@ export type Unit = {
   freezeImmuneTurns?: number
   shopAtkStacks?: number
   shopDefStacks?: number
+  vaelgorAtkStacks?: number
+  vaelgorDefStacks?: number
+  vaelgorPassiveStacks?: number
 }
 
 export type FloatingText = { id: number; targetId: string; text: string; kind: 'damage' | 'heal' | 'status' }
@@ -63,6 +66,7 @@ export function calculateDamage(attacker: Unit, defender: Unit, skill: Skill, at
   const weakened = skill.type === 'physical' && attacker.statuses.some((status) => status.kind === 'Burn')
   const boosted = attacker.statuses.some((status) => status.kind === 'ATK Up' && status.source !== 'shop')
   const shopAttackBonus = 1 + (attacker.shopAtkStacks ?? 0) * 0.25
+  const vaelgorAttackBonus = 1 + (attacker.vaelgorAtkStacks ?? 0) * 0.1
   const defenseDown = defender.statuses.some((status) => status.kind === 'DEF Down')
   const attackAttributes = [skill.attribute, ...(skill.additionalAttributes ?? [])]
   const advantage = attackAttributes.reduce((total, attribute) => {
@@ -72,7 +76,8 @@ export function calculateDamage(attacker: Unit, defender: Unit, skill: Skill, at
   }, 0) / attackAttributes.length
   const defense = defender.def * (1 + formationBonus(defender).def) * (defenseDown ? 0.7 : 1) *
     (defender.statuses.some((status) => status.kind === 'DEF Up' && status.source !== 'shop') ? 1.25 : 1) *
-    (1 + (defender.shopDefStacks ?? 0) * 0.25)
+    (1 + (defender.shopDefStacks ?? 0) * 0.25) *
+    (1 + (defender.vaelgorDefStacks ?? 0) * 0.1)
   const stoneheartMitigation = defender.ability.startsWith('Stoneheart')
   const resonantMitigation = defender.ability.startsWith('Resonant Stone') && defender.hp / defender.maxHp > 0.5
   const passiveMitigation = stoneheartMitigation || resonantMitigation ? 0.85 : 1
@@ -80,7 +85,7 @@ export function calculateDamage(attacker: Unit, defender: Unit, skill: Skill, at
   const debuffAttack = Boolean(skill.effect && (Array.isArray(skill.effect) ? skill.effect : [skill.effect])
     .some((kind) => !['ATK Up', 'DEF Up', 'Stealth'].includes(kind)))
   const ossuaryMitigation = defender.ability.startsWith('Ossuary Aegis') ? 0.75 : 1
-  const damage = attack * (1 + attackBonus) * shopAttackBonus * (weakened ? 0.5 : 1) *
+  const damage = attack * (1 + attackBonus) * shopAttackBonus * vaelgorAttackBonus * (weakened ? 0.5 : 1) *
     (boosted ? 1.25 : 1) * skill.power / 100 * advantage - defense * 0.35
   return Math.max(1, Math.round(damage * passiveMitigation * ossuaryMitigation *
     (enemyAttack ? 0.75 * (debuffAttack ? 0.75 : 1) : 1)))

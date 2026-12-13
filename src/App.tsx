@@ -12,7 +12,7 @@ import { heroes, recruits } from './data/heroes'
 import { getShopItemCost, repeatableShopItemIds, shopItems, applyItem, type ItemId } from './data/items'
 import { stages, type Stage } from './data/stages'
 import {
-  addStatus, applyLifesteal, applyRoleHunterDebuff, calculateDamage, chargeGauge, expireStageBuffs, formationBonus,
+  addStatus, applyLifesteal, applyRoleHunterDebuff, calculateDamage, chargeGauge, DEBUFF_STATUS_KINDS, expireStageBuffs, formationBonus,
   getTargetId, isStatusImmune, opposingAttribute, sortBySpeed, tickStatuses, type FloatingText, type Skill, type Unit,
 } from './engine/combat'
 
@@ -41,6 +41,7 @@ type SavedRun = {
   hostagesLeft?: number
   hostageOfferIds?: string[]
   phase?: TurnPhase
+  startingPhase?: TurnPhase
   phaseActedIds?: string[]
   roundNumber?: number
   activeHeroId?: string | null
@@ -48,7 +49,7 @@ type SavedRun = {
   sold?: ItemId[]
   enemiesDefeated?: number
 }
-const SAVE_SCHEMA_VERSION = 9
+const SAVE_SCHEMA_VERSION = 10
 const initialItems: Record<ItemId, number> = {
   'healing-potion': 1, 'cleanse-herb': 0, 'valor-tonic': 0, 'ironbark-draught': 0, 'revive-feather': 0,
 }
@@ -90,6 +91,18 @@ function prepareBattleRoster(roster: Unit[], teamIds: string[]) {
 function firstLivingHero(roster: Unit[], teamIds: string[]) {
   return sortBySpeed(teamIds.map((id) => roster.find((unit) => unit.id === id))
     .filter((unit): unit is Unit => unit !== undefined && unit.hp > 0))[0]
+}
+
+function getStartingPhase(roster: Unit[], teamIds: string[], enemies: Unit[]): TurnPhase {
+  const maxAllySpeed = Math.max(0, ...teamIds.map((id) => roster.find((unit) => unit.id === id))
+    .filter((unit): unit is Unit => unit !== undefined && unit.hp > 0)
+    .map((unit) => unit.spd))
+  const maxEnemySpeed = Math.max(0, ...enemies.filter((unit) => unit.hp > 0).map((unit) => unit.spd))
+  return maxEnemySpeed > maxAllySpeed ? 'enemy' : 'ally'
+}
+
+function rollVaelgorAttackBuff(): boolean {
+  return Math.random() < 0.5
 }
 
 function replaceFallenWithBench(roster: Unit[], teamIds: string[]) {
@@ -283,14 +296,22 @@ function StatusVisualOverlay({ unit }: { unit: Unit }) {
 }
 
 function StatusMarks({ unit }: { unit: Unit }) {
-  if (!unit.statuses.length) return null
+  const passiveStacks = unit.vaelgorPassiveStacks ?? 0
+  const vaelgorBuffMarks = passiveStacks
+    ? [
+      <span key="vaelgor-passive" title="Vaelgor gains a random permanent buff on Ultimate casts">PASSIVE {passiveStacks}/5</span>,
+      ...(unit.vaelgorAtkStacks ? [<span key="vaelgor-atk" title={`+10% Physical and Magic ATK per stack`}>ATK +10% (x{unit.vaelgorAtkStacks})</span>] : []),
+      ...(unit.vaelgorDefStacks ? [<span key="vaelgor-def" title="+10% DEF per stack">DEF +10% (x{unit.vaelgorDefStacks})</span>] : []),
+    ]
+    : []
+  if (!unit.statuses.length && !vaelgorBuffMarks.length) return null
   return <div className="status-marks">{unit.statuses.map((status) => {
     const shopStacks = status.source === 'shop' && status.kind === 'ATK Up' ? unit.shopAtkStacks ?? 0
       : status.source === 'shop' && status.kind === 'DEF Up' ? unit.shopDefStacks ?? 0
         : 0
     const label = shopStacks ? `${status.kind} +${shopStacks * 25}% (x${shopStacks})` : status.kind
     return <span key={`${status.kind}-${status.source ?? 'skill'}`} title={`${label}, ${status.turns} turns`}>{label}</span>
-  })}</div>
+  })}{vaelgorBuffMarks}</div>
 }
 
 function FormationPad({
@@ -426,6 +447,7 @@ function App() {
   const [turns, setTurns] = useState(saved?.turns ?? 0)
   const [enemiesDefeated, setEnemiesDefeated] = useState(saved?.enemiesDefeated ?? 0)
   const [phase, setPhase] = useState<TurnPhase>('ally')
+  const [startingPhase, setStartingPhase] = useState<TurnPhase>(saved?.startingPhase ?? 'ally')
   const [phaseActedIds, setPhaseActedIds] = useState<string[]>([])
   const [roundNumber, setRoundNumber] = useState(1)
   const [activeHeroId, setActiveHeroId] = useState<string | null>(null)
@@ -459,6 +481,9 @@ function App() {
   const enemyTurnOrder = sortBySpeed(enemies.filter((unit) => unit.hp > 0))
   const upcomingAllies = allyTurnOrder.filter((unit) => phase !== 'ally' || !phaseActedIds.includes(unit.id))
   const upcomingEnemies = enemyTurnOrder.filter((unit) => phase !== 'enemy' || !phaseActedIds.includes(unit.id))
+  const activePhaseOrder = phase === 'ally' ? upcomingAllies : upcomingEnemies
+  const opposingPhaseOrder = phase === 'ally' ? enemyTurnOrder : allyTurnOrder
+  const opposingPhase = phase === 'ally' ? 'enemy' : 'ally'
   const activeHero = livingParty.find((unit) => unit.id === activeHeroId) ?? livingParty[0]
   const activeStage = stages[Math.min(stageNumber - 1, stages.length - 1)]
   const stage = activeStage
@@ -475,10 +500,10 @@ function App() {
 
   useEffect(() => {
     if (started && roster.length && !isResolving) {
-      const next = { schemaVersion: SAVE_SCHEMA_VERSION, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, phaseActedIds, roundNumber, activeHeroId, shopPurchaseCounts, sold, enemiesDefeated }
+      const next = { schemaVersion: SAVE_SCHEMA_VERSION, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, startingPhase, phaseActedIds, roundNumber, activeHeroId, shopPurchaseCounts, sold, enemiesDefeated }
       localStorage.setItem('mythic-dungeon-save', JSON.stringify(next))
     }
-  }, [started, isResolving, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, phaseActedIds, roundNumber, activeHeroId, shopPurchaseCounts, sold, enemiesDefeated])
+  }, [started, isResolving, stageNumber, gold, roster, teamIds, items, turns, enemies, hostagesLeft, hostageOfferIds, phase, startingPhase, phaseActedIds, roundNumber, activeHeroId, shopPurchaseCounts, sold, enemiesDefeated])
 
   useEffect(() => {
     if (!floating.length) return
@@ -518,6 +543,8 @@ function App() {
   const beginRun = (starterId: string) => {
     const initial = makeDefaultParty(starterId)
     const preparedRoster = prepareBattleRoster(initial.roster, initial.teamIds)
+    const initialEnemies = randomEnemyGroup(stages[0])
+    const initialPhase = getStartingPhase(preparedRoster, initial.teamIds, initialEnemies)
     setRoster(preparedRoster)
     setTeamIds(initial.teamIds)
     setStageNumber(1)
@@ -525,19 +552,23 @@ function App() {
     setTurns(0)
     setEnemiesDefeated(0)
     setItems(initialItems)
-    setEnemies(randomEnemyGroup(stages[0]))
+    setEnemies(initialEnemies)
     setSold([])
-    setPhase('ally')
+    setPhase(initialPhase)
+    setStartingPhase(initialPhase)
     setPhaseActedIds([])
     setRoundNumber(1)
     setHostageOfferIds([])
     setShopPurchaseCounts({})
-    setIsResolving(false)
+    setIsResolving(initialPhase === 'enemy')
     setStarted(true)
     setVictory(false)
     setDefeat(false)
     setActiveHeroId(firstLivingHero(preparedRoster, initial.teamIds)?.id ?? null)
     setLog(`Your party enters the ${stages[0].areaName}.`)
+    if (initialPhase === 'enemy') {
+      window.setTimeout(() => runEnemyPhase(initialEnemies, preparedRoster, initial.teamIds, [], initialPhase), 0)
+    }
   }
 
   const applyStatus = (target: Unit, effect?: Skill['effect'], duration = 2) =>
@@ -565,7 +596,7 @@ function App() {
       setIsResolving(true)
       window.setTimeout(() => {
         setActingUnitId(null)
-        completeAllyAction(enemies, substitution.roster, substitution.teamIds, actedIds)
+        completeAllyAction(enemies, substitution.roster, substitution.teamIds, actedIds, startingPhase)
       }, 660)
       return
     }
@@ -587,6 +618,7 @@ function App() {
     const bonus = formationBonus(actor)
     const skillDuration = actor.id === 'ember' && (skill.effect === 'Burn' || (Array.isArray(skill.effect) && skill.effect.includes('Burn'))) ? 3 : 2
     const immunityCallouts: string[] = []
+    let cleanseCallout = ''
     let lifestealCallout = ''
     let totalDamageDealt = 0
     const lyraBonus = actor.id === 'lyra' && skill.attribute === 'Ice' && !actor.passiveUsed && skill.type !== 'heal'
@@ -598,9 +630,14 @@ function App() {
         immunityCallouts.push(`${target.name} is immune to ${[...new Set(blocked)].join(', ')}!`)
       }
       let updated = applyStatus(target, skill.effect, skillDuration)
-      if (skill.cleanseDebuffs) updated = { ...updated, statuses: updated.statuses.filter((status) =>
-        !['Burn', 'Curse', 'Freeze', 'DEF Down', 'Taunt'].includes(status.kind),
-      ) }
+      if (skill.cleanseDebuffs) {
+        const hasDebuffs = updated.statuses.some((status) => DEBUFF_STATUS_KINDS.includes(status.kind))
+        updated = { ...updated, statuses: updated.statuses.filter((status) => !DEBUFF_STATUS_KINDS.includes(status.kind)) }
+        if (hasDebuffs) texts.push(makeFloat(target.id, 'CLEANSED', 'status'))
+        cleanseCallout = skill.target === 'all-allies'
+          ? 'All living allies are cleansed of debuffs.'
+          : `${target.name} is cleansed of debuffs.`
+      }
       if (skill.gaugeDrain && enemies.some((enemy) => enemy.id === target.id)) {
         const drained = Math.min(updated.gauge[0], skill.gaugeDrain)
         updated = { ...updated, gauge: [Math.max(0, updated.gauge[0] - skill.gaugeDrain), updated.gauge[1], updated.gauge[2]] }
@@ -611,7 +648,7 @@ function App() {
 
     targets.forEach((target) => {
       if (skill.type === 'heal') {
-        const healingReduction = target.statuses.some((status) => status.kind === 'Curse') ? 0.5 : 1
+        const healingReduction = !skill.cleanseDebuffs && target.statuses.some((status) => status.kind === 'Curse') ? 0.5 : 1
         const amount = Math.max(0, Math.round(target.maxHp * skill.power / 100 * (1 + bonus.heal) * healingReduction))
         const healed = Math.min(target.maxHp, target.hp + amount)
         const nextTarget = applySkillEffects({ ...target, hp: healed })
@@ -680,7 +717,7 @@ function App() {
     setSelectedEnemyId(null)
     setMessage(`${weaknessHit
       ? `WEAKNESS! 2× DAMAGE! ${actor.name} used ${skill.name}.`
-      : `${actor.name} used ${skill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}${lifestealCallout ? ` ${lifestealCallout}` : ''}`)
+      : `${actor.name} used ${skill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}${cleanseCallout ? ` ${cleanseCallout}` : ''}${lifestealCallout ? ` ${lifestealCallout}` : ''}`)
     setSelectedSkill(null)
     setAttackMode(false)
     window.setTimeout(() => {
@@ -721,7 +758,7 @@ function App() {
       return
     }
     window.setTimeout(() => {
-      completeAllyAction(updatedEnemies, updatedRoster, updatedTeamIds, actedIds)
+      completeAllyAction(updatedEnemies, updatedRoster, updatedTeamIds, actedIds, startingPhase)
     }, prelude + actionDuration)
   }
 
@@ -764,6 +801,7 @@ function App() {
     const roleHunterBreath = actingEnemy.id.startsWith('boss-bone-dragon') && enemySkill.name === 'Abyssal Plague Breath'
     const immunityCallouts: string[] = []
     let lifestealCallout = ''
+    let passiveCallout = ''
     let totalDamageDealt = 0
 
     targetsForAction.forEach((target) => {
@@ -804,6 +842,26 @@ function App() {
       }
       return enemySkill.selfEffect ? addStatus(acted, enemySkill.selfEffect) : acted
     })
+    if (actingEnemy.id.startsWith('boss-bone-dragon') &&
+      useUltimate &&
+      enemySkill.name === 'Sovereign Execution' &&
+      (actingEnemy.vaelgorPassiveStacks ?? 0) < 5) {
+      const gainsAttack = rollVaelgorAttackBuff()
+      const caster = enemyAfter.find((unit) => unit.id === actingEnemy.id)
+      if (caster) {
+        const passiveStacks = (caster.vaelgorPassiveStacks ?? 0) + 1
+        const buffStacks = gainsAttack
+          ? (caster.vaelgorAtkStacks ?? 0) + 1
+          : (caster.vaelgorDefStacks ?? 0) + 1
+        const buffedCaster = {
+          ...caster,
+          vaelgorPassiveStacks: passiveStacks,
+          ...(gainsAttack ? { vaelgorAtkStacks: buffStacks } : { vaelgorDefStacks: buffStacks }),
+        }
+        enemyAfter = enemyAfter.map((unit) => unit.id === caster.id ? buffedCaster : unit)
+        passiveCallout = `${caster.name} gains +10% ${gainsAttack ? 'ATK' : 'DEF'} (${passiveStacks}/5 passive stacks).`
+      }
+    }
     const caster = enemyAfter.find((unit) => unit.id === actingEnemy.id)
     const enemyLifesteal = caster ? applyLifesteal(caster, totalDamageDealt, enemySkill.lifesteal) : null
     if (caster && enemyLifesteal) {
@@ -865,7 +923,7 @@ function App() {
     }, duration)
     setLog(`${useUltimate
       ? `${actingEnemy.name} unleashes ${enemySkill.name}!`
-      : gauge[0] === 3 ? `${actingEnemy.name} charges ${getUltimateSkill(actingEnemy).name}!` : `${actingEnemy.name} used ${enemySkill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}${lifestealCallout ? ` ${lifestealCallout}` : ''}`)
+      : gauge[0] === 3 ? `${actingEnemy.name} charges ${getUltimateSkill(actingEnemy).name}!` : `${actingEnemy.name} used ${enemySkill.name}.`}${immunityCallouts.length ? ` ${[...new Set(immunityCallouts)].join(' ')}` : ''}${lifestealCallout ? ` ${lifestealCallout}` : ''}${passiveCallout ? ` ${passiveCallout}` : ''}`)
     return { duration, roster: partyAfter, teamIds: updatedTeamIds, enemies: enemyAfter }
   }
 
@@ -876,7 +934,7 @@ function App() {
     localStorage.removeItem('mythic-dungeon-save')
   }
 
-  function completeAllyAction(currentEnemies: Unit[], currentRoster: Unit[], currentTeamIds: string[], actedIds: string[]) {
+  function completeAllyAction(currentEnemies: Unit[], currentRoster: Unit[], currentTeamIds: string[], actedIds: string[], turnStartingPhase: TurnPhase = startingPhase) {
     const livingEnemies = currentEnemies.filter((unit) => unit.hp > 0)
     const livingAllies = currentTeamIds
       .map((id) => currentRoster.find((unit) => unit.id === id))
@@ -897,13 +955,14 @@ function App() {
       setIsResolving(false)
       return
     }
+    if (turnStartingPhase === 'enemy') setRoundNumber((current) => current + 1)
     setPhase('enemy')
     setPhaseActedIds([])
     setIsResolving(true)
-    runEnemyPhase(currentEnemies, currentRoster, currentTeamIds, [])
+    runEnemyPhase(currentEnemies, currentRoster, currentTeamIds, [], turnStartingPhase)
   }
 
-  function runEnemyPhase(currentEnemies: Unit[], currentRoster: Unit[], currentTeamIds: string[], actedIds: string[]) {
+  function runEnemyPhase(currentEnemies: Unit[], currentRoster: Unit[], currentTeamIds: string[], actedIds: string[], turnStartingPhase: TurnPhase = startingPhase) {
     const livingEnemies = currentEnemies.filter((unit) => unit.hp > 0)
     const livingAllies = currentTeamIds
       .map((id) => currentRoster.find((unit) => unit.id === id))
@@ -919,7 +978,7 @@ function App() {
     const actingEnemy = sortBySpeed(livingEnemies).find((unit) => !actedIds.includes(unit.id))
     if (!actingEnemy) {
       const nextAlly = sortBySpeed(livingAllies)[0]
-      setRoundNumber((current) => current + 1)
+      if (turnStartingPhase === 'ally') setRoundNumber((current) => current + 1)
       setPhase('ally')
       setPhaseActedIds([])
       setActiveHeroId(nextAlly?.id ?? null)
@@ -943,7 +1002,7 @@ function App() {
         finishDefeat()
         return
       }
-      runEnemyPhase(enemiesAfter, action.roster, action.teamIds, nextActedIds)
+      runEnemyPhase(enemiesAfter, action.roster, action.teamIds, nextActedIds, turnStartingPhase)
     }, action.duration)
   }
 
@@ -985,21 +1044,28 @@ function App() {
   const advanceStage = (currentRoster: Unit[] = roster) => {
     const nextStage = stages[stageNumber]
     if (!nextStage) return
+    const nextRoster = prepareBattleRoster(currentRoster.map((unit) => ({ ...expireStageBuffs(unit), statuses: [] })), teamIds)
+    const nextEnemies = nextStage.kind === 'camp' ? [] : randomEnemyGroup(nextStage)
+    const initialPhase = getStartingPhase(nextRoster, teamIds, nextEnemies)
     setModal(null)
     setStageNumber((current) => current + 1)
     setShopPurchaseCounts({})
-    const nextRoster = prepareBattleRoster(currentRoster.map((unit) => ({ ...expireStageBuffs(unit), statuses: [] })), teamIds)
     setRoster(nextRoster)
-    setEnemies(nextStage.kind === 'camp' ? [] : randomEnemyGroup(nextStage))
+    setEnemies(nextEnemies)
     setHostageOfferIds([])
-    setPhase('ally')
+    setPhase(initialPhase)
+    setStartingPhase(initialPhase)
     setPhaseActedIds([])
     setRoundNumber(1)
     setSold([])
     setActiveHeroId(firstLivingHero(nextRoster, teamIds)?.id ?? null)
+    setIsResolving(initialPhase === 'enemy' && nextStage.kind !== 'camp')
     if (nextStage.kind === 'camp') setModal('camp')
     setSelectedEnemyId(null)
     setLog(`Stage ${stageNumber + 1} awaits.`)
+    if (initialPhase === 'enemy' && nextStage.kind !== 'camp') {
+      window.setTimeout(() => runEnemyPhase(nextEnemies, nextRoster, teamIds, [], initialPhase), 0)
+    }
   }
 
   const chooseHostage = (recruit: boolean) => {
@@ -1303,8 +1369,10 @@ function App() {
     setDefeat(false)
     setHostagesLeft(saved.hostagesLeft ?? 0)
     const savedPhase = saved.phase ?? 'ally'
+    const savedStartingPhase = saved.startingPhase ?? savedPhase
     const savedActedIds = saved.phaseActedIds ?? []
     setPhase(savedPhase)
+    setStartingPhase(savedStartingPhase)
     setPhaseActedIds(savedActedIds)
     setRoundNumber(saved.roundNumber ?? 1)
     setSold(saved.sold ?? [])
@@ -1329,7 +1397,7 @@ function App() {
       const resumedEnemies = saved.enemies?.length ? saved.enemies : randomEnemyGroup(resumeStage)
       setEnemies(resumedEnemies)
       if (savedPhase === 'enemy') {
-        window.setTimeout(() => runEnemyPhase(resumedEnemies, saved.roster, saved.teamIds, savedActedIds), 0)
+        window.setTimeout(() => runEnemyPhase(resumedEnemies, saved.roster, saved.teamIds, savedActedIds, savedStartingPhase), 0)
       }
     }
   }
@@ -1482,14 +1550,14 @@ function App() {
           </button>
         </div>
         <div className="turn-order-bar" aria-label={`Round ${roundNumber}, ${phase === 'ally' ? 'Ally' : 'Enemy'} Phase turn order`}>
-          <b className={`turn-phase-label ally ${phase === 'ally' ? 'current' : ''}`}>ALLY</b>
-          <div className="turn-order-side">{(phase === 'ally' ? upcomingAllies : []).map((unit) =>
-            <span className="turn-order-chip" key={unit.id} title={unit.name}>{unit.name}</span>,
+          <b className={`turn-phase-label ${phase} current`}>{phase === 'ally' ? 'ALLY' : 'ENEMY'}</b>
+          <div className="turn-order-side">{activePhaseOrder.map((unit) =>
+            <span className={`turn-order-chip ${phase === 'enemy' ? 'enemy' : ''}`} key={unit.id} title={unit.name}>{unit.name}</span>,
           )}</div>
           <span className="turn-phase-transition">›</span>
-          <b className={`turn-phase-label enemy ${phase === 'enemy' ? 'current' : ''}`}>ENEMY</b>
-          <div className="turn-order-side">{upcomingEnemies.map((unit) =>
-            <span className="turn-order-chip enemy" key={unit.id} title={unit.name}>{unit.name}</span>,
+          <b className={`turn-phase-label ${opposingPhase}`}>{opposingPhase === 'ally' ? 'ALLY' : 'ENEMY'}</b>
+          <div className="turn-order-side">{opposingPhaseOrder.map((unit) =>
+            <span className={`turn-order-chip ${opposingPhase === 'enemy' ? 'enemy' : ''}`} key={unit.id} title={unit.name}>{unit.name}</span>,
           )}</div>
           <span className="turn-round">ROUND {roundNumber}</span>
         </div>
@@ -1584,9 +1652,15 @@ function App() {
             {detailsUnit.isColossal && <p className="all-attributes-badge">ALL ATTRIBUTES — NO WEAKNESSES</p>}
             {detailsHaveDualAttribute && !detailsUnit.isColossal && <p className="dual-cancel-note">DUAL ATTRIBUTE · matching opposing attacks are neutralized to 1.0× damage.</p>}
             <p className="dialog-description"><b>PASSIVE · </b>{detailsUnit.ability}</p>
-            <div className="detail-statuses"><b>ACTIVE STATUS</b>{detailsUnit.statuses.length
-              ? detailsUnit.statuses.map((status) => <span key={status.kind}>{status.kind} · {status.turns}t</span>)
-              : <span>None</span>}</div>
+            <div className="detail-statuses"><b>ACTIVE STATUS</b>
+              {detailsUnit.statuses.map((status) => <span key={`${status.kind}-${status.source ?? 'skill'}`}>{status.kind} · {status.turns}t</span>)}
+              {(detailsUnit.vaelgorPassiveStacks ?? 0) > 0 && <>
+                <span>Passive stacks · {detailsUnit.vaelgorPassiveStacks}/5</span>
+                {(detailsUnit.vaelgorAtkStacks ?? 0) > 0 && <span>ATK +10% (x{detailsUnit.vaelgorAtkStacks})</span>}
+                {(detailsUnit.vaelgorDefStacks ?? 0) > 0 && <span>DEF +10% (x{detailsUnit.vaelgorDefStacks})</span>}
+              </>}
+              {!detailsUnit.statuses.length && !(detailsUnit.vaelgorPassiveStacks ?? 0) && <span>None</span>}
+            </div>
             <div className="enemy-skill-details">{detailsUnit.skills.map((skill, index) => {
               const charge = index === 0 ? 0 : detailsAreEnemy
                 ? index === 3 ? detailsUnit.gauge[0] : 0
